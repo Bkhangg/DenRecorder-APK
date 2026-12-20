@@ -24,7 +24,7 @@ public class CapturePromptActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (RecorderService.isRecording) {
+        if (RecorderService.isBusy()) {
             QsTileService.promptFinished();
             finish();
             overridePendingTransition(0, 0);

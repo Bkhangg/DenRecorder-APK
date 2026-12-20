@@ -106,6 +106,14 @@ public class RecorderService extends Service {
                 && (service.startPending || service.finishing));
     }
 
+    /** True after the capture prompt was accepted until recording really starts
+     *  (the pre-recording countdown and setup are part of this state). */
+    public static boolean isStarting() {
+        RecorderService service = instance;
+        return !isRecording && service != null
+                && service.startPending && !service.finishing;
+    }
+
     /** Keeps the display awake while a recording runs. */
     private android.os.PowerManager.WakeLock screenLock;
     private boolean screenReceiverOn;

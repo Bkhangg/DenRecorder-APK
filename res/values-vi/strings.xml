@@ -48,6 +48,9 @@
     <string name="value_region_full">Toàn màn hình</string>
     <string name="value_region_custom">Vùng tự chọn · %1$d × %2$d</string>
     <string name="region_disabled_game_mode">Tắt ưu tiên game để đổi vùng quay</string>
+    <string name="region_game_mode_title">Đang bật ưu tiên game</string>
+    <string name="region_game_mode_body">Ưu tiên game đang quay toàn màn hình ở độ phân giải gốc. Hãy tắt để chọn vùng quay.</string>
+    <string name="region_game_mode_turn_off">Tắt và chọn vùng</string>
     <string name="title_region">Vùng quay</string>
     <string name="region_pick">Chọn vùng quay…</string>
     <string name="region_hint">Kéo khung lên phần màn hình muốn quay, rồi bấm Lưu</string>

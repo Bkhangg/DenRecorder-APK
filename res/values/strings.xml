@@ -48,6 +48,9 @@
     <string name="value_region_full">Whole screen</string>
     <string name="value_region_custom">Custom · %1$d × %2$d</string>
     <string name="region_disabled_game_mode">Turn off game priority to change the capture area</string>
+    <string name="region_game_mode_title">Game priority is on</string>
+    <string name="region_game_mode_body">Game priority records the whole display at native resolution. Turn it off to choose a recorded area.</string>
+    <string name="region_game_mode_turn_off">Turn off and choose area</string>
     <string name="title_region">Recorded area</string>
     <string name="region_pick">Choose an area…</string>
     <string name="region_hint">Drag the frame over what to record, then tap Save</string>

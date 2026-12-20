@@ -90,12 +90,24 @@ public class RegionPickerService extends Service {
         return running;
     }
 
-    public static void start(Context context) {
-        if (!canDraw(context)) return;
+    public static boolean start(Context context) {
+        if (!canDraw(context)) return false;
+        Intent intent = new Intent(context, RegionPickerService.class)
+                .setAction(ACTION_START);
         try {
-            context.startService(new Intent(context, RegionPickerService.class)
-                    .setAction(ACTION_START));
-        } catch (Exception ignored) { }
+            // The picker shows a foreground notification while its frame is up.
+            // Starting it as a foreground service also works right after coming
+            // back from the overlay-permission screen or from another app,
+            // where a plain background service start can be refused.
+            if (Build.VERSION.SDK_INT >= 26 && !running) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static void stop(Context context) {

@@ -269,6 +269,9 @@ public class MainActivity extends Activity {
     private boolean sawRecording;
     private boolean projectionRequested;
     private boolean uiRecording;
+    /** Set between accepting Android's capture prompt and the service taking over. */
+    private boolean uiStartPending;
+    private long uiStartPendingAt;
     private boolean dialogShown;
     private long stopDetectedAt;
 
@@ -356,8 +359,9 @@ public class MainActivity extends Activity {
             updateUi();
             // A second is only needed for the timer; with nothing recording the
             // screen is static and a slower check costs nothing.
-            handler.postDelayed(this, RecorderService.isRecording || sawRecording
-                    ? 1_000 : 2_500);
+            boolean active = RecorderService.isRecording || RecorderService.isStarting()
+                    || uiRecording || uiStartPending || sawRecording;
+            handler.postDelayed(this, active ? 1_000 : 2_500);
         }
     };
 
@@ -436,11 +440,12 @@ public class MainActivity extends Activity {
     private void handleAutoStart(Intent intent) {
         if (intent == null || !intent.getBooleanExtra(EXTRA_AUTO_START, false)) return;
         intent.removeExtra(EXTRA_AUTO_START);
-        if (RecorderService.isRecording) return;
+        if (RecorderService.isBusy()) return;
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (!isFinishing() && !projectionRequested && !pendingStart) {
+                if (!isFinishing() && !projectionRequested && !pendingStart
+                        && !RecorderService.isBusy()) {
                     beginStart();
                 }
             }
@@ -3980,7 +3985,18 @@ public class MainActivity extends Activity {
     private void chooseRegion() {
         if (blockWhileRecording()) return;
         if (perfMode) {
-            status(R.string.region_disabled_game_mode, MUTED);
+            // Game priority is on by default and does not allow a chosen area.
+            // Offer to turn it off right here instead of leaving the tap silent.
+            showCard(getString(R.string.region_game_mode_title),
+                    getString(R.string.region_game_mode_body),
+                    getString(R.string.region_game_mode_turn_off),
+                    () -> {
+                        perfMode = false;
+                        prefs.edit().putBoolean("perfMode", false).apply();
+                        updateQualityValues();
+                        chooseRegion();
+                    },
+                    getString(R.string.dialog_cancel), null);
             return;
         }
         boolean on = prefs.getBoolean("regionOn", false);
@@ -4002,8 +4018,11 @@ public class MainActivity extends Activity {
                 requestOverlayPermission(REQ_REGION_OVERLAY);
                 return;
             }
-            RegionPickerService.start(this);
-            status(R.string.region_hint, MUTED);
+            if (RegionPickerService.start(this)) {
+                feedback(R.string.region_hint, MUTED);
+            } else {
+                feedback(R.string.region_failed, RED);
+            }
         });
     }
 
@@ -4641,13 +4660,15 @@ public class MainActivity extends Activity {
     }
 
     private boolean blockWhileRecording() {
-        if (!RecorderService.isRecording) return false;
+        if (!RecorderService.isRecording && !RecorderService.isStarting() && !uiStartPending) {
+            return false;
+        }
         status(R.string.status_stop_first, MUTED);
         return true;
     }
 
     private void onMainButton() {
-        if (RecorderService.isRecording) {
+        if (RecorderService.isRecording || RecorderService.isStarting() || uiStartPending) {
             RecorderService.requestStop(this);
             status(R.string.status_stopping, MUTED);
             return;
@@ -4784,8 +4805,11 @@ public class MainActivity extends Activity {
             if (pendingRegionPick) {
                 pendingRegionPick = false;
                 if (RegionPickerService.canDraw(this)) {
-                    RegionPickerService.start(this);
-                    status(R.string.region_hint, MUTED);
+                    if (RegionPickerService.start(this)) {
+                        status(R.string.region_hint, MUTED);
+                    } else {
+                        status(R.string.region_failed, RED);
+                    }
                 } else {
                     status(R.string.region_need_overlay, RED);
                 }
@@ -4836,13 +4860,19 @@ public class MainActivity extends Activity {
                 .putExtra(RecorderService.EXTRA_AUDIO, audioSource);
         try {
             startRecorderService(intent);
+            uiStartPending = true;
+            uiStartPendingAt = System.currentTimeMillis();
             status(R.string.status_starting, MUTED);
+            // Switch the main button to Stop at once, during the countdown and
+            // setup too, instead of leaving it on Start for those seconds.
+            updateUi();
             // The service is starting right now: look again in a moment so the
             // screen switches to "recording" at once instead of waiting for the
             // slower idle poll.
             handler.removeCallbacks(poll);
             handler.postDelayed(poll, 200);
         } catch (Exception e) {
+            uiStartPending = false;
             status(getString(R.string.status_start_failed, String.valueOf(e.getMessage())), RED);
         }
     }
@@ -4878,22 +4908,42 @@ public class MainActivity extends Activity {
 
     private void updateUi() {
         boolean recording = RecorderService.isRecording;
+        boolean serviceStarting = RecorderService.isStarting();
         if (recording) {
-            sawRecording = true;
-            stopDetectedAt = 0;
+            uiStartPending = false;
+        } else if (serviceStarting) {
+            // The service owns the starting state now.
+            uiStartPending = false;
+        } else if (uiStartPending
+                && System.currentTimeMillis() - uiStartPendingAt > 5_000) {
+            // The service never came up: do not leave the button stuck on Stop.
+            uiStartPending = false;
+        }
+        boolean starting = !recording && (serviceStarting || uiStartPending);
+        if (recording || starting) {
+            if (recording) {
+                sawRecording = true;
+                stopDetectedAt = 0;
+            }
             if (!uiRecording) {
                 uiRecording = true;
                 setMainButton(true);
-                startDotAnimation();
             }
-            long elapsed = RecorderService.elapsedMs();
-            String title = getString(RecorderService.isPaused
-                    ? R.string.hero_paused_title
-                    : R.string.hero_recording_title)
-                    + "  " + formatDuration(elapsed);
-            // Setting the same text again would re-lay out the row for nothing.
-            if (!title.contentEquals(heroTitle.getText())) heroTitle.setText(title);
-            statusView.setVisibility(View.GONE);
+            if (recording) {
+                startDotAnimation();
+                long elapsed = RecorderService.elapsedMs();
+                String title = getString(RecorderService.isPaused
+                        ? R.string.hero_paused_title
+                        : R.string.hero_recording_title)
+                        + "  " + formatDuration(elapsed);
+                // Setting the same text again would re-lay out the row for nothing.
+                if (!title.contentEquals(heroTitle.getText())) heroTitle.setText(title);
+                statusView.setVisibility(View.GONE);
+            } else {
+                stopDotAnimation();
+                String title = getString(R.string.notification_starting);
+                if (!title.contentEquals(heroTitle.getText())) heroTitle.setText(title);
+            }
         } else {
             if (uiRecording) {
                 uiRecording = false;
