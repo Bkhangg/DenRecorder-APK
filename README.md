@@ -22,11 +22,15 @@
 
 🇬🇧 English · [🇻🇳 Tiếng Việt](#tiếng-việt)
 
-<p align="center">
-  <img src="docs/screenshots/record.jpg" width="250" alt="Record screen" />
-  <img src="docs/screenshots/recordings.jpg" width="250" alt="Recordings, grouped by day" />
-  <img src="docs/screenshots/settings.jpg" width="250" alt="Settings in tabs" />
-</p>
+<table>
+  <tr>
+    <td align="center"><a href="docs/screenshots/home-light.jpg"><img src="docs/screenshots/home-light.jpg" width="165" alt="Home screen (light theme)" /></a></td>
+    <td align="center"><a href="docs/screenshots/recordings.jpg"><img src="docs/screenshots/recordings.jpg" width="165" alt="Recordings, grouped by day" /></a></td>
+    <td align="center"><a href="docs/screenshots/settings-light.jpg"><img src="docs/screenshots/settings-light.jpg" width="165" alt="Settings in tabs (light theme)" /></a></td>
+    <td align="center"><a href="docs/screenshots/settings-dark.jpg"><img src="docs/screenshots/settings-dark.jpg" width="165" alt="Settings in tabs (dark theme)" /></a></td>
+    <td align="center"><a href="docs/screenshots/home-dark.jpg"><img src="docs/screenshots/home-dark.jpg" width="165" alt="Home screen (dark theme)" /></a></td>
+  </tr>
+</table>
 
 ---
 
