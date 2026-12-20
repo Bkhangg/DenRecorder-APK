@@ -95,6 +95,9 @@ public class RecorderService extends Service {
     private volatile boolean finishing;
     private volatile boolean selfStop;
     private volatile boolean startPending;
+    /** The 3-2-1 overlay is counting down before capture starts. */
+    private boolean countdownActive;
+    private CountdownOverlay countdownOverlay;
 
     /** True while a permission-approved start or recording is being handled. */
     public static boolean isBusy() {
@@ -259,15 +262,59 @@ public class RecorderService extends Service {
                 startCapture(resultCode, data, audio, prefs, orientation, rotationLocked);
             }
         };
+        final int countdownSec = Math.max(0, Math.min(30, prefs.getInt("countdownSec", 3)));
+        // Reserve the session at once when a countdown is coming, so Stop
+        // during the rotation settle cancels it cleanly too.
+        if (countdownSec > 0) countdownActive = true;
+        final Runnable beginCapture = new Runnable() {
+            @Override
+            public void run() {
+                if (countdownSec > 0 && !countdownActive) return;
+                startCountdown(countdownSec, capture);
+            }
+        };
         if (rotationLocked) {
             // Turning the display takes a moment; wait for it, so the whole
             // video is recorded in the picked orientation.
-            awaitRotation(orientation, 30, capture);
+            awaitRotation(orientation, 30, beginCapture);
         } else {
             // Allow SystemUI to finish dismissing the consent dialog before
             // codec setup and virtual-display creation start.
-            handler.post(capture);
+            handler.post(beginCapture);
         }
+    }
+
+    /** Runs the visible countdown, then starts capture; a zero delay skips it. */
+    private void startCountdown(final int seconds, final Runnable capture) {
+        if (finishing) return;
+        if (seconds <= 0) {
+            countdownActive = false;
+            handler.post(capture);
+            return;
+        }
+        if (!countdownActive) return;
+        if (countdownOverlay == null) countdownOverlay = new CountdownOverlay(this);
+        countdownOverlay.start(seconds, new Runnable() {
+            @Override
+            public void run() {
+                if (!countdownActive || finishing) return;
+                countdownActive = false;
+                // The overlay is already gone: nothing of it lands in the video.
+                handler.post(capture);
+            }
+        });
+    }
+
+    /** Stops a countdown before any capture started; true if one was running. */
+    private boolean cancelCountdown() {
+        if (!countdownActive) return false;
+        countdownActive = false;
+        if (countdownOverlay != null) countdownOverlay.cancel();
+        startPending = false;
+        RotationLock.release(this);
+        try { stopForeground(true); } catch (Exception ignored) { }
+        stopSelf();
+        return true;
     }
 
     /** Runs {@code then} once the display is turned the way the user picked. */
@@ -427,6 +474,8 @@ public class RecorderService extends Service {
                     "hevc".equals(codec) ? ScreenRecorder.CODEC_HEVC : ScreenRecorder.CODEC_AVC,
                     rotationLocked ? orientation : "auto", capToScreen, selectedRegion);
             final ScreenRecorder active = recorder;
+            active.setSampleRate(prefs.getInt("sampleRate", 48000));
+            active.setForce16x9("16:9".equals(prefs.getString("aspectRatio", "original")));
             Thread initializer = new Thread(() -> {
                 try {
                     // Codec negotiation and AudioRecord setup can be expensive.
@@ -474,6 +523,8 @@ public class RecorderService extends Service {
     }
 
     private void stopRecording(String reason) {
+        // Stop during the countdown: nothing was recorded yet, so just clear it.
+        if (cancelCountdown()) return;
         if (finishing) return;
         finishing = true;
         isRecording = false;
@@ -731,6 +782,11 @@ public class RecorderService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(ticker);
+        countdownActive = false;
+        if (countdownOverlay != null) {
+            countdownOverlay.cancel();
+            countdownOverlay = null;
+        }
         if (islandHandler != null) islandHandler.removeCallbacks(islandTicker);
         if (islandThread != null) {
             islandThread.quitSafely();

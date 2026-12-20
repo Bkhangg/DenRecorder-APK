@@ -170,7 +170,7 @@
     <string name="notification_paused">一時停止中</string>
     <string name="hero_paused_title">一時停止中</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">GitHubを開けませんでした</string>
     <string name="row_credit">クレジット</string>
     <string name="value_native">ネイティブ · %1$s</string>

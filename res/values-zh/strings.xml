@@ -170,7 +170,7 @@
     <string name="notification_paused">已暂停</string>
     <string name="hero_paused_title">已暂停</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">无法打开 GitHub</string>
     <string name="row_credit">信用</string>
     <string name="value_native">本机·%1$s</string>

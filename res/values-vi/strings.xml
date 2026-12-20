@@ -35,6 +35,14 @@
     <string name="shizuku_connected">Đã kết nối · shell</string>
     <string name="shizuku_connected_root">Đã kết nối · root</string>
     <string name="shizuku_connected_toast">Shizuku đã kết nối</string>
+    <string name="shizuku_body">Shizuku đang chạy. Hãy cho phép DenRecorder trong Shizuku để dùng các tính năng cần đến nó.</string>
+    <string name="shizuku_grant">Cấp quyền</string>
+    <string name="shizuku_try_again">Thử lại</string>
+    <string name="shizuku_denied_body">Quyền chưa được cấp. Hãy thử lại, hoặc mở Shizuku và cho phép DenRecorder trong mục Ứng dụng được cấp quyền.</string>
+    <string name="shizuku_grant_failed_body">Shizuku không hiện được hộp thoại xin quyền. Hãy mở Shizuku và cho phép DenRecorder trong mục Ứng dụng được cấp quyền.</string>
+    <string name="shizuku_pre_v11_body">Phiên bản Shizuku này xin quyền ngay trong ứng dụng Shizuku. Hãy mở Shizuku và cho phép DenRecorder.</string>
+    <string name="shizuku_connected_body">Shizuku đã kết nối và DenRecorder đã được cấp quyền.</string>
+    <string name="shizuku_granted_toast">Đã cấp quyền</string>
 
     <string name="row_region">Vùng quay</string>
     <string name="value_region_full">Toàn màn hình</string>
@@ -178,7 +186,7 @@
     <string name="notification_paused">Đã tạm dừng</string>
     <string name="hero_paused_title">Đang tạm dừng</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">Không mở được GitHub</string>
     <string name="row_credit">Tác giả</string>
 
@@ -377,4 +385,25 @@
     <string name="filter_month">30 ngày qua</string>
     <string name="trim_delete_original">Xoá bản gốc sau khi lưu đoạn cắt</string>
     <string name="trim_deleted_original">Đã lưu %1$s và xoá bản gốc</string>
+
+
+    <!-- Tỷ lệ 16:9, tần số lấy mẫu và đếm ngược trước khi quay -->
+    <string name="row_aspect_ratio">Tỷ lệ khung hình</string>
+    <string name="hint_aspect_ratio">Gốc giữ đúng hình dạng màn hình. 16:9 thu toàn bộ màn hình hoặc vùng chọn vừa khít khung 16:9 với viền đen, không cắt xén hay kéo giãn.</string>
+    <string name="title_aspect_ratio">Tỷ lệ khung hình</string>
+    <string name="aspect_original">Gốc · không viền đen</string>
+    <string name="aspect_16_9">Buộc 16:9 · viền đen</string>
+    <string name="value_native_16_9">Gốc 16:9 · %1$s</string>
+    <string name="row_sample_rate">Tần số lấy mẫu âm thanh</string>
+    <string name="hint_sample_rate">48 kHz là lựa chọn phổ biến cho video. Chọn 44.1 kHz nếu thiết bị hoặc nguồn âm thanh của bạn cần.</string>
+    <string name="title_sample_rate">Tần số lấy mẫu âm thanh</string>
+    <string name="value_sample_rate_48000">48 kHz</string>
+    <string name="value_sample_rate_44100">44.1 kHz</string>
+    <string name="row_countdown">Đếm ngược trước khi quay</string>
+    <string name="hint_countdown">Khi bật, đồng hồ 3-2-1 hiện trên màn hình trước khi bắt đầu quay để bạn kịp chuẩn bị.</string>
+    <string name="title_countdown">Đếm ngược trước khi quay</string>
+    <string name="value_countdown_off">Tắt</string>
+    <string name="value_countdown_sec">%1$d giây</string>
+    <string name="countdown_title">Bắt đầu quay sau</string>
+    <string name="countdown_toast">Bắt đầu quay sau %1$d…</string>
 </resources>

@@ -170,7 +170,7 @@
     <string name="notification_paused">일시중지됨</string>
     <string name="hero_paused_title">일시중지됨</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">GitHub를 열 수 없습니다.</string>
     <string name="row_credit">신용</string>
     <string name="value_native">네이티브 · %1$s</string>

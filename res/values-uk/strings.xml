@@ -170,7 +170,7 @@
     <string name="notification_paused">Призупинено</string>
     <string name="hero_paused_title">Призупинено</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">Не вдалося відкрити GitHub</string>
     <string name="row_credit">Кредит</string>
     <string name="value_native">Рідний · %1$s</string>

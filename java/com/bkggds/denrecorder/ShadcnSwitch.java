@@ -1,0 +1,194 @@
+package com.bkggds.denrecorder;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.view.View;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.animation.ValueAnimator;
+import android.view.animation.DecelerateInterpolator;
+
+/**
+ * iOS-style switch with the shadcn palette: a pill track and a round thumb
+ * that slides between off and on. Off and on use the same zinc colours as the
+ * rest of the settings cards, in both the dark and the light theme.
+ */
+final class ShadcnSwitch extends View {
+
+    interface OnCheckedChangeListener {
+        void onCheckedChanged(ShadcnSwitch view, boolean isChecked);
+    }
+
+    private final boolean lightTheme;
+    private final float trackHeight;
+    private final float thumbSize;
+    private final float inset;
+    private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rect = new RectF();
+    private final int trackOff;
+    private final int trackOn;
+    private final int thumbOff;
+    private final int thumbOn;
+
+    private boolean checked;
+    private float progress;
+    private ValueAnimator animator;
+    private OnCheckedChangeListener listener;
+
+    ShadcnSwitch(Context context, boolean lightTheme) {
+        super(context);
+        this.lightTheme = lightTheme;
+        float density = context.getResources().getDisplayMetrics().density;
+        trackHeight = dp(28, density);
+        thumbSize = dp(24, density);
+        inset = dp(2, density);
+
+        if (lightTheme) {
+            trackOff = 0xFFE4E4E7;
+            trackOn = 0xFF18181B;
+            thumbOff = 0xFFFFFFFF;
+            thumbOn = 0xFFFAFAFA;
+        } else {
+            trackOff = 0xFF27272A;
+            trackOn = 0xFFFAFAFA;
+            thumbOff = 0xFFFAFAFA;
+            thumbOn = 0xFF09090B;
+        }
+        shadowPaint.setColor(0x33000000);
+        // The tiny drop shadow under the thumb needs a software layer.
+        setLayerType(LAYER_TYPE_SOFTWARE, null);
+        setClickable(true);
+        setFocusable(true);
+        setFocusableInTouchMode(false);
+        setContentDescription(null);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+    }
+
+    private static float dp(float value, float density) {
+        return value * density;
+    }
+
+    void setOnCheckedChangeListener(OnCheckedChangeListener listener) {
+        this.listener = listener;
+    }
+
+    boolean isChecked() {
+        return checked;
+    }
+
+    void setChecked(boolean value, boolean animate) {
+        if (checked == value && animator == null) {
+            progress = value ? 1f : 0f;
+            invalidate();
+            return;
+        }
+        checked = value;
+        float target = value ? 1f : 0f;
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        if (!animate) {
+            progress = target;
+            invalidate();
+            return;
+        }
+        animator = ValueAnimator.ofFloat(progress, target);
+        animator.setDuration(190L);
+        animator.setInterpolator(new DecelerateInterpolator());
+        animator.addUpdateListener(a -> {
+            progress = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        animator.start();
+    }
+
+    @Override
+    public boolean performClick() {
+        boolean changed = !checked;
+        setChecked(changed, true);
+        if (listener != null) listener.onCheckedChanged(this, changed);
+        super.performClick();
+        return true;
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int width = (int) Math.ceil(dp(48, getResources().getDisplayMetrics().density));
+        int height = (int) Math.ceil(trackHeight);
+        // Keep a comfortable touch target around the 48 x 28 track.
+        int minTouch = (int) Math.ceil(dp(48, getResources().getDisplayMetrics().density));
+        setMeasuredDimension(
+                resolveSize(Math.max(width, getSuggestedMinimumWidth()), widthMeasureSpec),
+                resolveSize(Math.max(height, Math.min(minTouch, height)), heightMeasureSpec));
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float w = getWidth();
+        float h = Math.min(getHeight(), trackHeight);
+        float top = (getHeight() - h) / 2f;
+        float radius = h / 2f;
+        rect.set(0f, top, w, top + h);
+
+        int trackColor = blend(trackOff, trackOn, progress);
+        trackPaint.setColor(trackColor);
+        canvas.drawRoundRect(rect, radius, radius, trackPaint);
+
+        float thumbRadius = thumbSize / 2f;
+        float leftX = inset + thumbRadius;
+        float rightX = w - inset - thumbRadius;
+        float cx = leftX + (rightX - leftX) * progress;
+        float cy = top + h / 2f;
+
+        // Soft little shadow below the thumb.
+        shadowPaint.setShadowLayer(dp(2, getResources().getDisplayMetrics().density),
+                0f, dp(1, getResources().getDisplayMetrics().density), 0x33000000);
+        thumbPaint.setColor(blend(thumbOff, thumbOn, progress));
+        canvas.drawCircle(cx, cy, thumbRadius, shadowPaint);
+        shadowPaint.clearShadowLayer();
+        canvas.drawCircle(cx, cy, thumbRadius, thumbPaint);
+    }
+
+    private static int blend(int from, int to, float fraction) {
+        float f = Math.max(0f, Math.min(1f, fraction));
+        int a = (int) (android.graphics.Color.alpha(from)
+                + (android.graphics.Color.alpha(to) - android.graphics.Color.alpha(from)) * f);
+        int r = (int) (android.graphics.Color.red(from)
+                + (android.graphics.Color.red(to) - android.graphics.Color.red(from)) * f);
+        int g = (int) (android.graphics.Color.green(from)
+                + (android.graphics.Color.green(to) - android.graphics.Color.green(from)) * f);
+        int b = (int) (android.graphics.Color.blue(from)
+                + (android.graphics.Color.blue(to) - android.graphics.Color.blue(from)) * f);
+        return android.graphics.Color.argb(a, r, g, b);
+    }
+
+    @Override
+    public void onInitializeAccessibilityEvent(AccessibilityEvent event) {
+        super.onInitializeAccessibilityEvent(event);
+        event.setClassName("android.widget.Switch");
+        event.setChecked(checked);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.setClassName("android.widget.Switch");
+        info.setCheckable(true);
+        info.setChecked(checked);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        super.onDetachedFromWindow();
+    }
+}

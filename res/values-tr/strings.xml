@@ -170,7 +170,7 @@
     <string name="notification_paused">Duraklatıldı</string>
     <string name="hero_paused_title">Duraklatıldı</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">GitHub açılamadı</string>
     <string name="row_credit">Kredi</string>
     <string name="value_native">Yerli · %1$s</string>

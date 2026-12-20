@@ -32,7 +32,7 @@ final class UpdateChecker {
 
     private static final String TAG = "UpdateChecker";
     private static final String RELEASE_API =
-            "https://api.github.com/repos/Bkhangg/DenRecorder/releases/latest";
+            "https://api.github.com/repos/Bkhangg/DenRecorder-APK/releases/latest";
     /** Shown to GitHub, which refuses a request without one. */
     private static final String USER_AGENT = "DenRecorder";
 

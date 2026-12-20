@@ -170,7 +170,7 @@
     <string name="notification_paused">หยุดชั่วคราว</string>
     <string name="hero_paused_title">หยุดชั่วคราว</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">ไม่สามารถเปิด GitHub</string>
     <string name="row_credit">เครดิต</string>
     <string name="value_native">พื้นเมือง · %1$s</string>

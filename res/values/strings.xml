@@ -35,6 +35,14 @@
     <string name="shizuku_connected">Connected · shell</string>
     <string name="shizuku_connected_root">Connected · root</string>
     <string name="shizuku_connected_toast">Shizuku is connected</string>
+    <string name="shizuku_body">Shizuku is running. Allow DenRecorder in Shizuku to use the features that need it.</string>
+    <string name="shizuku_grant">Grant permission</string>
+    <string name="shizuku_try_again">Try again</string>
+    <string name="shizuku_denied_body">Permission was not granted. Try again, or open Shizuku and allow DenRecorder under Authorized applications.</string>
+    <string name="shizuku_grant_failed_body">Shizuku could not show its permission dialog. Open Shizuku and allow DenRecorder under Authorized applications.</string>
+    <string name="shizuku_pre_v11_body">This version of Shizuku asks for permission inside the Shizuku app. Open Shizuku and allow DenRecorder.</string>
+    <string name="shizuku_connected_body">Shizuku is connected and DenRecorder has permission.</string>
+    <string name="shizuku_granted_toast">Permission granted</string>
 
     <string name="row_region">Recorded area</string>
     <string name="value_region_full">Whole screen</string>
@@ -178,7 +186,7 @@
     <string name="notification_paused">Paused</string>
     <string name="hero_paused_title">Paused</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">Could not open GitHub</string>
     <string name="row_credit">Credit</string>
 
@@ -377,4 +385,25 @@
     <string name="filter_month">Last 30 days</string>
     <string name="trim_delete_original">Delete the original once the cut is saved</string>
     <string name="trim_deleted_original">Saved %1$s and deleted the original</string>
+
+
+    <!-- 16:9 frame, audio sample rate and pre-recording countdown -->
+    <string name="row_aspect_ratio">Frame ratio</string>
+    <string name="hint_aspect_ratio">Original keeps the screen\'s own shape. 16:9 fits the whole screen or chosen area inside a 16:9 frame with black bars, without cropping or stretching.</string>
+    <string name="title_aspect_ratio">Frame aspect ratio</string>
+    <string name="aspect_original">Original · no black bars</string>
+    <string name="aspect_16_9">Force 16:9 · black bars</string>
+    <string name="value_native_16_9">Native 16:9 · %1$s</string>
+    <string name="row_sample_rate">Audio sample rate</string>
+    <string name="hint_sample_rate">48 kHz is the usual choice for video. Pick 44.1 kHz if your device or audio source needs it.</string>
+    <string name="title_sample_rate">Audio sample rate</string>
+    <string name="value_sample_rate_48000">48 kHz</string>
+    <string name="value_sample_rate_44100">44.1 kHz</string>
+    <string name="row_countdown">Countdown before recording</string>
+    <string name="hint_countdown">When turned on, a 3-2-1 countdown appears on screen before recording starts, so you have a moment to get ready.</string>
+    <string name="title_countdown">Countdown before recording</string>
+    <string name="value_countdown_off">Off</string>
+    <string name="value_countdown_sec">%1$d seconds</string>
+    <string name="countdown_title">Recording in</string>
+    <string name="countdown_toast">Recording starts in %1$d…</string>
 </resources>

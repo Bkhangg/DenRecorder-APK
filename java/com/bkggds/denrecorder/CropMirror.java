@@ -69,6 +69,8 @@ final class CropMirror {
     private final int outWidth;
     private final int outHeight;
     private final long frameIntervalNs;
+    /** Fit the crop inside the output with black bars instead of filling it. */
+    private final boolean fitCenter;
 
     private HandlerThread thread;
     private Handler handler;
@@ -96,7 +98,8 @@ final class CropMirror {
     private boolean loggedMatrix;
 
     CropMirror(MediaProjection projection, Rect crop, int screenWidth, int screenHeight,
-               int dpi, Surface encoderSurface, int outWidth, int outHeight, int fps) {
+               int dpi, Surface encoderSurface, int outWidth, int outHeight, int fps,
+               boolean fitCenter) {
         this.projection = projection;
         this.crop = crop;
         this.screenWidth = screenWidth;
@@ -106,6 +109,7 @@ final class CropMirror {
         this.outWidth = outWidth;
         this.outHeight = outHeight;
         this.frameIntervalNs = 1_000_000_000L / Math.max(1, fps);
+        this.fitCenter = fitCenter;
     }
 
     /** Draws nothing while paused; the frames that do arrive are still freed. */
@@ -162,7 +166,8 @@ final class CropMirror {
         try {
             setUpGl();
             setUpMirror();
-            Log.i(TAG, "Cropping " + crop.width() + "x" + crop.height()
+            Log.i(TAG, (fitCenter ? "Letterboxing " : "Cropping ")
+                    + crop.width() + "x" + crop.height()
                     + " out of " + screenWidth + "x" + screenHeight
                     + " into " + outWidth + "x" + outHeight);
         } catch (Throwable e) {
@@ -245,7 +250,24 @@ final class CropMirror {
         float v0 = 1f - crop.bottom / h;
         float v1 = 1f - crop.top / h;
 
-        float[] corners = {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f};
+        float scaleX = 1f;
+        float scaleY = 1f;
+        if (fitCenter) {
+            // Fit the whole crop inside the output, keeping its aspect ratio.
+            // Whatever the picture does not cover stays black.
+            float srcWidth = Math.max(1, crop.width());
+            float srcHeight = Math.max(1, crop.height());
+            float dstWidth = Math.max(1, outWidth);
+            float dstHeight = Math.max(1, outHeight);
+            if (srcWidth / srcHeight > dstWidth / dstHeight) {
+                // Wider than the frame: full width, black bars above and below.
+                scaleY = (dstWidth * srcHeight / srcWidth) / dstHeight;
+            } else {
+                // Taller than the frame: full height, black bars on the sides.
+                scaleX = (dstHeight * srcWidth / srcHeight) / dstWidth;
+            }
+        }
+        float[] corners = {-scaleX, -scaleY, scaleX, -scaleY, -scaleX, scaleY, scaleX, scaleY};
         float[] tex = {u0, v0, u1, v0, u0, v1, u1, v1};
         vertexBuffer = floats(corners);
         texBuffer = floats(tex);
@@ -300,6 +322,10 @@ final class CropMirror {
             }
 
             GLES20.glViewport(0, 0, outWidth, outHeight);
+            if (fitCenter) {
+                GLES20.glClearColor(0f, 0f, 0f, 1f);
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            }
             GLES20.glUseProgram(program);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);

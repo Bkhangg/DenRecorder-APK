@@ -41,6 +41,7 @@ import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -75,6 +76,7 @@ public class MainActivity extends Activity {
     private static final int REQ_WRITE_SETTINGS = 1003;
     private static final int REQ_OVERLAY = 1004;
     private static final int REQ_FOLDER = 1005;
+    private static final int REQ_SHIZUKU = 1006;
     private static final int REQ_REGION_OVERLAY = 1012;
 
     /** Every file DenRecorder writes starts with this name. */
@@ -104,6 +106,20 @@ public class MainActivity extends Activity {
     private Handler handler;
 
     private int screen = 0; // 0 = record, 1 = settings, 2 = recordings
+    private FrameLayout rootView;
+    private FrameLayout topDock;
+    private LinearLayout topBar;
+    private FrameLayout contentArea;
+    private FrameLayout navDock;
+    private FrameLayout navWrap;
+    private View navShadow;
+    private FrameLayout homeWrap;
+    private FrameLayout settingsWrap;
+    private FrameLayout recordingsWrap;
+    private int insetLeft;
+    private int insetTop;
+    private int insetRight;
+    private int insetBottom;
     private TextView screenTitle;
     private ImageView backButton;
     private ImageView settingsButton;
@@ -128,6 +144,7 @@ public class MainActivity extends Activity {
     private TextView mainLabel;
 
     private TextView resolutionValueView;
+    private TextView aspectRatioValueView;
     private TextView regionValueView;
     /** Set when the area frame was asked for but the overlay permission is missing. */
     private boolean pendingRegionPick;
@@ -135,17 +152,20 @@ public class MainActivity extends Activity {
     private TextView fpsValueView;
     private TextView codecValueView;
     private TextView audioValueView;
+    private TextView sampleRateValueView;
+    private TextView countdownValueView;
     private TextView batteryValueView;
     private TextView tileValueView;
     private TextView languageValueView;
     private TextView themeValueView;
-    private TextView islandValueView;
+    private ShadcnSwitch islandSwitch;
     private TextView islandModeValueView;
     private TextView shizukuValueView;
     private TextView storageValueView;
     private TextView orientationValueView;
-    private TextView drawValueView;
-    private TextView performanceValueView;
+    private ShadcnSwitch drawSwitch;
+    private TextView drawNeedHint;
+    private ShadcnSwitch performanceSwitch;
     private View recordingDot;
     private ValueAnimator dotAnimator;
 
@@ -186,10 +206,20 @@ public class MainActivity extends Activity {
     private TextView navRecordLabel;
     private TextView navRecordingsLabel;
     private TextView navSettingsLabel;
+    private FrameLayout navBar;
+    private View navIndicator;
+    private ValueAnimator navIndicatorAnim;
+    private boolean navIndicatorReady;
+    private int navIndicatorScreen = -1;
+    private int navIndicatorTargetX = -1;
+    private int navIndicatorTargetW = -1;
 
     private Object backCallback;
 
     private int audioSource = ScreenRecorder.AUDIO_INTERNAL;
+    private int sampleRate = 48000;
+    private String aspectRatio = "original";
+    private int countdownSec = 3;
     private int resWidth;          // 0 = native
     private int videoFps = 60;
     private int bitrateMbps = 32;
@@ -218,6 +248,8 @@ public class MainActivity extends Activity {
     private TextView updateBannerText;
     private boolean perfMode = true;
     private boolean pendingStart;
+    private final rikka.shizuku.Shizuku.OnRequestPermissionResultListener shizukuPermissionListener =
+            (requestCode, grantResult) -> onShizukuPermissionResult(requestCode, grantResult);
     private boolean sawRecording;
     private boolean projectionRequested;
     private boolean uiRecording;
@@ -322,6 +354,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(LocaleHelper.PREFS, MODE_PRIVATE);
+        ShizukuBridge.addPermissionListener(shizukuPermissionListener);
         try {
             android.content.IntentFilter filter =
                     new android.content.IntentFilter(RegionPickerService.ACTION_SAVED);
@@ -339,6 +372,9 @@ public class MainActivity extends Activity {
         styleSystemBars();
 
         audioSource = prefs.getInt("audio", ScreenRecorder.AUDIO_INTERNAL);
+        sampleRate = prefs.getInt("sampleRate", 48000);
+        aspectRatio = prefs.getString("aspectRatio", "original");
+        countdownSec = prefs.getInt("countdownSec", 3);
         resWidth = prefs.getInt("resWidth", 0);
         videoFps = prefs.getInt("fps", 60);
         bitrateMbps = prefs.getInt("bitrateMbps", 32);
@@ -362,6 +398,7 @@ public class MainActivity extends Activity {
         showScreen(openSettings ? 1 : 0);
         updateQualityValues();
         updateAudioValue();
+        updateSampleRateValue();
         updateBatteryValue();
         updateTileValue();
         updateLanguageValue();
@@ -395,6 +432,10 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration configuration) {
         super.onConfigurationChanged(configuration);
+        // Rotation can change the screen width, cutouts and where the
+        // navigation bar sits; refresh the responsive spacing right away.
+        updateLayoutMetrics();
+        if (rootView != null) rootView.requestApplyInsets();
         if (!"auto".equals(prefs.getString("theme", "auto"))) return;
         boolean wasLight = lightTheme;
         if (wasLight != systemIsLight()) recreate();
@@ -464,6 +505,7 @@ public class MainActivity extends Activity {
             dotAnimator.cancel();
             dotAnimator = null;
         }
+        ShizukuBridge.removePermissionListener(shizukuPermissionListener);
         try { thumbPool.shutdownNow(); } catch (Exception ignored) { }
         super.onDestroy();
     }
@@ -505,19 +547,25 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.setBackgroundColor(BG);
+        root.setClipChildren(false);
         setContentView(root);
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         root.addView(column, new FrameLayout.LayoutParams(MATCH, MATCH));
 
-        // Top bar
-        LinearLayout topBar = new LinearLayout(this);
+        // Top bar lives in a dock that follows the system insets. The bar is
+        // capped to the content width so it stays aligned in landscape.
+        topDock = new FrameLayout(this);
+        column.addView(topDock, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(10), dp(8) + barHeight("status_bar_height"), dp(10), dp(6));
-        column.addView(topBar, new LinearLayout.LayoutParams(MATCH, WRAP));
+        topBar.setPadding(dp(10), dp(8), dp(10), dp(6));
+        topDock.addView(topBar, new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL));
 
         backButton = iconButton(R.drawable.ic_back, FAINT);
         backButton.setOnClickListener(v -> showScreen(0));
@@ -535,27 +583,24 @@ public class MainActivity extends Activity {
         topBar.addView(settingsButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         // Screens
-        FrameLayout content = new FrameLayout(this);
-        column.addView(content, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        contentArea = new FrameLayout(this);
+        column.addView(contentArea, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         homeScroll = new ScrollView(this);
         homeScroll.setFillViewport(true);
         homeScroll.setClipToPadding(false);
-        homeScroll.setPadding(dp(20), dp(6), dp(20), dp(120));
-        content.addView(homeScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+        contentArea.addView(homeScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         settingsScroll = new ScrollView(this);
         settingsScroll.setFillViewport(true);
         settingsScroll.setClipToPadding(false);
-        settingsScroll.setPadding(dp(20), dp(6), dp(20), dp(120));
-        content.addView(settingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+        contentArea.addView(settingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         settingsScroll.setVisibility(View.GONE);
 
         recordingsScroll = new ScrollView(this);
         recordingsScroll.setFillViewport(true);
         recordingsScroll.setClipToPadding(false);
-        recordingsScroll.setPadding(dp(20), dp(6), dp(20), dp(120));
-        content.addView(recordingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+        contentArea.addView(recordingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         recordingsScroll.setVisibility(View.GONE);
 
         // Only the screen that opens first is built here. Settings and the
@@ -563,11 +608,37 @@ public class MainActivity extends Activity {
         // three made the app take a noticeable moment to show its window.
         buildHome();
 
-        // Floating bottom navigation bar
+        // Floating bottom navigation bar. The pill behind the picked item is
+        // one view of its own, so it slides between the three items instead of
+        // jumping from one background to the next. A soft shadow sits behind it.
+        navDock = new FrameLayout(this);
+        root.addView(navDock, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
+
+        navWrap = new FrameLayout(this);
+        navDock.addView(navWrap, new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL));
+
+        navShadow = new View(this);
+        navShadow.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        navShadow.setBackground(new PillShadowDrawable(
+                getResources().getDisplayMetrics().density, 30f, NAV, BORDER, !lightTheme));
+        navWrap.addView(navShadow,
+                new FrameLayout.LayoutParams(dp(362), dp(92), Gravity.CENTER));
+
+        navBar = new FrameLayout(this);
+        navBar.setBackground(round(NAV, 30, BORDER));
+        navWrap.addView(navBar, new FrameLayout.LayoutParams(dp(330), WRAP, Gravity.CENTER));
+
+        navIndicator = new View(this);
+        navIndicator.setBackground(round(NAV_ACTIVE, 24, 0));
+        FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(dp(104), dp(48));
+        indicatorParams.gravity = Gravity.START | Gravity.TOP;
+        indicatorParams.setMargins(0, dp(6), 0, 0);
+        navBar.addView(navIndicator, indicatorParams);
+
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackground(round(NAV, 30, BORDER));
         nav.setPadding(dp(6), dp(6), dp(6), dp(6));
+        navBar.addView(nav, new FrameLayout.LayoutParams(MATCH, WRAP));
 
         navRecord = navItem(R.drawable.ic_record, getString(R.string.nav_record));
         navRecordIcon = (ImageView) navRecord.getChildAt(0);
@@ -587,16 +658,144 @@ public class MainActivity extends Activity {
         navSettings.setOnClickListener(v -> showScreen(1));
         nav.addView(navSettings, new LinearLayout.LayoutParams(0, dp(48), 1f));
 
-        FrameLayout.LayoutParams navParams =
-                new FrameLayout.LayoutParams(dp(330), WRAP, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        navParams.setMargins(0, 0, 0, dp(18) + barHeight("navigation_bar_height"));
-        root.addView(nav, navParams);
+        nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (navIndicator == null) return;
+            // Never interrupt a running slide because a layout pass happened.
+            boolean animating = navIndicatorAnim != null && navIndicatorAnim.isRunning();
+            if (!animating) updateNavIndicator(screen, false);
+        });
+
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int l;
+            int t;
+            int r;
+            int b;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.displayCutout());
+                l = bars.left;
+                t = bars.top;
+                r = bars.right;
+                b = bars.bottom;
+            } else {
+                l = insets.getSystemWindowInsetLeft();
+                t = insets.getSystemWindowInsetTop();
+                r = insets.getSystemWindowInsetRight();
+                b = insets.getSystemWindowInsetBottom();
+            }
+            applyWindowInsets(l, t, r, b);
+            return insets;
+        });
+        applyWindowInsets(0, barHeight("status_bar_height"), 0, barHeight("navigation_bar_height"));
+        root.requestApplyInsets();
+    }
+
+    /** Applies system bar and cutout insets so both orientations stay balanced. */
+    private void applyWindowInsets(int left, int top, int right, int bottom) {
+        if (left == insetLeft && top == insetTop && right == insetRight
+                && bottom == insetBottom && navBar != null) {
+            updateLayoutMetrics();
+            return;
+        }
+        insetLeft = Math.max(0, left);
+        insetTop = Math.max(0, top);
+        insetRight = Math.max(0, right);
+        insetBottom = Math.max(0, bottom);
+        if (topDock != null) topDock.setPadding(insetLeft, 0, insetRight, 0);
+        if (topBar != null) {
+            topBar.setPadding(dp(10), dp(8) + insetTop, dp(10), dp(6));
+        }
+        if (contentArea != null) contentArea.setPadding(insetLeft, 0, insetRight, 0);
+        int bottomPad = dp(120) + insetBottom;
+        if (homeScroll != null) {
+            homeScroll.setPadding(0, dp(6), 0, bottomPad);
+            settingsScroll.setPadding(0, dp(6), 0, bottomPad);
+            recordingsScroll.setPadding(0, dp(6), 0, bottomPad);
+        }
+        if (navDock != null) {
+            // The wrap has 16dp of transparent shadow room under the pill, so
+            // the dock leaves the rest of the 18dp gap.
+            navDock.setPadding(insetLeft, 0, insetRight, Math.max(0, dp(18) + insetBottom - dp(16)));
+        }
+        updateLayoutMetrics();
+    }
+
+    /** Caps content to a comfortable column in landscape and on wide screens. */
+    private void updateLayoutMetrics() {
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int safeWidth = Math.max(dp(200), screenWidth - insetLeft - insetRight);
+        int contentWidth = Math.min(dp(600), Math.max(dp(200), safeWidth - dp(40)));
+        int topWidth = Math.min(safeWidth, contentWidth + dp(20));
+        if (topBar != null) {
+            ViewGroup.LayoutParams raw = topBar.getLayoutParams();
+            if (raw instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                if (lp.width != topWidth) {
+                    lp.width = topWidth;
+                    topBar.setLayoutParams(lp);
+                }
+            }
+        }
+        setCenteredWidth(homeWrap, contentWidth);
+        setCenteredWidth(settingsWrap, contentWidth);
+        setCenteredWidth(recordingsWrap, contentWidth);
+        if (navBar != null) {
+            int navWidth = Math.min(dp(330), Math.max(dp(200), safeWidth - dp(24)));
+            ViewGroup.LayoutParams raw = navBar.getLayoutParams();
+            if (raw instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                if (lp.width != navWidth) {
+                    lp.width = navWidth;
+                    navBar.setLayoutParams(lp);
+                }
+            }
+            if (navShadow != null) {
+                ViewGroup.LayoutParams sraw = navShadow.getLayoutParams();
+                if (sraw instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams slp = (FrameLayout.LayoutParams) sraw;
+                    int sw = navWidth + dp(32);
+                    int sh = dp(60) + dp(32);
+                    if (slp.width != sw || slp.height != sh) {
+                        slp.width = sw;
+                        slp.height = sh;
+                        navShadow.setLayoutParams(slp);
+                    }
+                }
+            }
+        }
+    }
+
+    private void setCenteredWidth(View wrapper, int width) {
+        if (wrapper == null) return;
+        ViewGroup.LayoutParams raw = wrapper.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+        if (lp.width != width) {
+            lp.width = width;
+            wrapper.setLayoutParams(lp);
+        }
+    }
+
+    /** Adds a centered, width-capped list to one of the three scroll screens. */
+    private LinearLayout addScrollList(ScrollView scroll, int slot) {
+        FrameLayout wrap = new FrameLayout(this);
+        ScrollView.LayoutParams wrapParams = new ScrollView.LayoutParams(dp(360), WRAP);
+        wrapParams.gravity = Gravity.CENTER_HORIZONTAL;
+        scroll.addView(wrap, wrapParams);
+        if (slot == 0) homeWrap = wrap;
+        else if (slot == 1) settingsWrap = wrap;
+        else recordingsWrap = wrap;
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(list, new FrameLayout.LayoutParams(MATCH, WRAP));
+        updateLayoutMetrics();
+        return list;
     }
 
     private void buildHome() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        homeScroll.addView(list, new ScrollView.LayoutParams(MATCH, WRAP));
+        LinearLayout list = addScrollList(homeScroll, 0);
         homeList = list;
 
         LinearLayout hero = card();
@@ -688,9 +887,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildSettings() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        settingsScroll.addView(list, new ScrollView.LayoutParams(MATCH, WRAP));
+        LinearLayout list = addScrollList(settingsScroll, 1);
         settingsList = list;
 
         // One part of the settings at a time: this row of tabs picks it, so the
@@ -706,17 +903,6 @@ public class MainActivity extends Activity {
 
         // General comes first: the everyday parts, so they are one tap away.
         LinearLayout generalCard = settingsSection(list, tabRow, R.string.tab_general);
-        batteryValueView = addRow(generalCard, R.drawable.ic_battery, R.string.row_battery,
-                "", true, this::requestBatteryExemption);
-        divider(generalCard);
-        tileValueView = addRow(generalCard, R.drawable.ic_tile, R.string.row_tile,
-                "", true, this::requestTile);
-        divider(generalCard);
-        screenOffValueView = addRow(generalCard, R.drawable.ic_screen, R.string.row_screen_off,
-                "", true, this::chooseScreenOff);
-        divider(generalCard);
-        addHint(generalCard, R.string.hint_screen_off);
-        divider(generalCard);
         languageValueView = addRow(generalCard, R.drawable.ic_language, R.string.row_language,
                 "", true, this::chooseLanguage);
         divider(generalCard);
@@ -730,37 +916,71 @@ public class MainActivity extends Activity {
                 "", true, this::chooseOrientation);
         divider(generalCard);
         addHint(generalCard, R.string.hint_orientation);
+        divider(generalCard);
+        screenOffValueView = addRow(generalCard, R.drawable.ic_screen, R.string.row_screen_off,
+                "", true, this::chooseScreenOff);
+        divider(generalCard);
+        addHint(generalCard, R.string.hint_screen_off);
+        divider(generalCard);
+        batteryValueView = addRow(generalCard, R.drawable.ic_battery, R.string.row_battery,
+                "", true, this::requestBatteryExemption);
+        divider(generalCard);
+        tileValueView = addRow(generalCard, R.drawable.ic_tile, R.string.row_tile,
+                "", true, this::requestTile);
 
+        // Capture: picture shape first, then sound-related timing, codec and
+        // the on/off game-priority switch last.
         LinearLayout qualityCard = settingsSection(list, tabRow, R.string.tab_capture);
         resolutionValueView = addRow(qualityCard, R.drawable.ic_screen, R.string.row_resolution,
                 "", true, this::chooseResolution);
         divider(qualityCard);
+        aspectRatioValueView = addRow(qualityCard, R.drawable.ic_rect, R.string.row_aspect_ratio,
+                "", true, this::chooseAspectRatio);
+        divider(qualityCard);
+        addHint(qualityCard, R.string.hint_aspect_ratio);
+        divider(qualityCard);
         regionValueView = addRow(qualityCard, R.drawable.ic_rect, R.string.row_region,
                 "", true, this::chooseRegion);
-        divider(qualityCard);
-        bitrateValueView = addRow(qualityCard, R.drawable.ic_video, R.string.row_quality,
-                "", true, this::chooseBitrate);
         divider(qualityCard);
         fpsValueView = addRow(qualityCard, R.drawable.ic_record, R.string.row_fps,
                 "", true, this::chooseFps);
         divider(qualityCard);
-        performanceValueView = addRow(qualityCard, R.drawable.ic_chip, R.string.row_performance,
-                "", true, this::togglePerformance);
+        bitrateValueView = addRow(qualityCard, R.drawable.ic_video, R.string.row_quality,
+                "", true, this::chooseBitrate);
         divider(qualityCard);
         codecValueView = addRow(qualityCard, R.drawable.ic_chip, R.string.row_codec,
                 "", true, this::chooseCodec);
+        divider(qualityCard);
+        countdownValueView = addRow(qualityCard, R.drawable.ic_record,
+                R.string.row_countdown, "", true, this::chooseCountdown);
+        divider(qualityCard);
+        addHint(qualityCard, R.string.hint_countdown);
+        divider(qualityCard);
+        performanceSwitch = addSwitchRow(qualityCard, R.drawable.ic_chip,
+                R.string.row_performance, perfMode, this::onPerformanceSwitch);
         divider(qualityCard);
         addHint(qualityCard, R.string.hint_performance);
 
         LinearLayout audioCard = settingsSection(list, tabRow, R.string.tab_audio);
         audioValueView = addRow(audioCard, R.drawable.ic_mic, R.string.row_audio,
                 "", true, this::chooseAudioSource);
+        divider(audioCard);
+        sampleRateValueView = addRow(audioCard, R.drawable.ic_mic, R.string.row_sample_rate,
+                "", true, this::chooseSampleRate);
+        divider(audioCard);
+        addHint(audioCard, R.string.hint_sample_rate);
 
         // Drawing has a tab of its own: everything that puts something on the
         // screen belongs together, apart from the recording settings.
         LinearLayout drawCard = settingsSection(list, tabRow, R.string.tab_draw);
-        drawValueView = addRow(drawCard, R.drawable.ic_pen, R.string.row_draw,
-                "", true, this::toggleDrawOverlay);
+        drawSwitch = addSwitchRow(drawCard, R.drawable.ic_pen, R.string.row_draw,
+                drawOverlay, this::onDrawSwitch);
+        divider(drawCard);
+        drawNeedHint = label(getString(R.string.value_draw_need), 12, FAINT, false);
+        drawNeedHint.setPadding(0, dp(10), 0, 0);
+        drawNeedHint.setVisibility(View.GONE);
+        drawCard.addView(drawNeedHint, lp(MATCH, WRAP, 0, 0, 0, 0));
+        drawNeedHint.setVisibility(View.GONE);
         divider(drawCard);
         drawSizeValueView = addRow(drawCard, R.drawable.ic_rect, R.string.row_draw_size,
                 "", true, this::chooseDrawSize);
@@ -777,8 +997,8 @@ public class MainActivity extends Activity {
         // Super Island is a Xiaomi feature, so the rows only exist there.
         if (Island.isXiaomi()) {
             divider(shizukuCard);
-            islandValueView = addRow(shizukuCard, R.drawable.ic_tile, R.string.row_island,
-                    "", true, this::chooseIsland);
+            islandSwitch = addSwitchRow(shizukuCard, R.drawable.ic_tile,
+                    R.string.row_island, Island.enabled(this), this::onIslandSwitch);
             divider(shizukuCard);
             islandModeValueView = addRow(shizukuCard, R.drawable.ic_rect,
                     R.string.row_island_mode, "", true, this::chooseIslandMode);
@@ -861,9 +1081,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildRecordings() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        recordingsScroll.addView(list, new ScrollView.LayoutParams(MATCH, WRAP));
+        LinearLayout list = addScrollList(recordingsScroll, 2);
         recordingsPageList = list;
 
         // Search a long list by name, folder, day or size, then narrow it by
@@ -1531,7 +1749,7 @@ public class MainActivity extends Activity {
     private void openGitHub() {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("https://github.com/Bkhangg/DenRecorder")));
+                    Uri.parse("https://github.com/Bkhangg/DenRecorder-APK")));
         } catch (Exception e) {
             Toast.makeText(this, R.string.github_failed, Toast.LENGTH_SHORT).show();
         }
@@ -2068,6 +2286,7 @@ public class MainActivity extends Activity {
     }
 
     private void showScreen(int index) {
+        int previousScreen = screen;
         screen = index;
         // The two other screens are built on their first visit.
         if (index == 1 && settingsList == null) buildSettings();
@@ -2083,7 +2302,9 @@ public class MainActivity extends Activity {
         styleNavItem(navRecord, navRecordIcon, navRecordLabel, index == 0);
         styleNavItem(navRecordings, navRecordingsIcon, navRecordingsLabel, index == 2);
         styleNavItem(navSettings, navSettingsIcon, navSettingsLabel, index == 1);
-        animateScreenIn(index == 0 ? homeScroll : index == 1 ? settingsScroll : recordingsScroll);
+        updateNavIndicator(index, previousScreen != index);
+        animateScreenIn(index == 0 ? homeScroll : index == 1 ? settingsScroll : recordingsScroll,
+                previousScreen, index);
         // Settings and the recordings are built at start, so they get their
         // rise-in the first time they are actually opened.
         if (index == 1 && !settingsRevealed) {
@@ -2097,6 +2318,7 @@ public class MainActivity extends Activity {
         if (index == 1) {
             updateQualityValues();
             updateAudioValue();
+            updateSampleRateValue();
             updateBatteryValue();
             updateTileValue();
             updateShizukuValue();
@@ -2114,16 +2336,29 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** A short fade and rise when a screen comes in. */
-    private void animateScreenIn(final View view) {
+    /** Navigation order: Record, Settings, Recordings. */
+    private int navOrder(int which) {
+        return which == 0 ? 0 : which == 1 ? 1 : 2;
+    }
+
+    /**
+     * Every screen switch slides in from the side the tab sits on, together
+     * with the pill sliding underneath. The same tab tapped again gets a
+     * gentle nudge so the tap always answers visibly.
+     */
+    private void animateScreenIn(final View view, int previousScreen, int index) {
         if (view == null) return;
         view.animate().cancel();
         view.setAlpha(0f);
-        view.setTranslationY(dp(12));
+        view.setTranslationY(0f);
+        boolean same = previousScreen == index;
+        float offset = same ? 0f
+                : dp(26) * (navOrder(index) >= navOrder(previousScreen) ? 1f : -1f);
+        view.setTranslationX(offset);
         view.animate()
                 .alpha(1f)
-                .translationY(0f)
-                .setDuration(220)
+                .translationX(0f)
+                .setDuration(240)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator())
                 .start();
     }
@@ -2181,8 +2416,111 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Slides the active pill behind the picked navigation item. */
+    private void updateNavIndicator(int index, boolean animate) {
+        if (navIndicator == null) return;
+        final View target = index == 0 ? navRecord
+                : index == 1 ? navSettings : navRecordings;
+        if (target == null) return;
+        if (target.getWidth() <= 0) {
+            // First show: the bar has not been measured yet.
+            navIndicator.post(() -> {
+                if (navIndicator != null) updateNavIndicator(screen, false);
+            });
+            return;
+        }
+        final float targetX = target.getLeft();
+        final int targetWidth = target.getWidth();
+        final int targetTop = target.getTop();
+        final int targetHeight = target.getHeight();
+        ViewGroup.LayoutParams raw = navIndicator.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        final FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+        if (lp.topMargin != targetTop || lp.height != targetHeight) {
+            lp.topMargin = targetTop;
+            lp.height = targetHeight;
+            navIndicator.setLayoutParams(lp);
+        }
+        final int currentWidth = navIndicator.getWidth() > 0
+                ? navIndicator.getWidth()
+                : (lp.width > 0 ? lp.width : targetWidth);
+        final float startX = navIndicator.getTranslationX();
+        if (navIndicatorAnim != null) {
+            // Clear the field before cancelling, so the old animation's end
+            // callback does not snap the pill back to its previous target.
+            ValueAnimator old = navIndicatorAnim;
+            navIndicatorAnim = null;
+            old.cancel();
+        }
+        final boolean canAnimate = animate && navIndicatorReady && currentWidth > 0;
+        if (!canAnimate) {
+            navIndicator.setTranslationX(targetX);
+            if (lp.width != targetWidth) {
+                lp.width = targetWidth;
+                navIndicator.setLayoutParams(lp);
+            }
+            navIndicatorReady = true;
+            navIndicatorScreen = index;
+            navIndicatorTargetX = Math.round(targetX);
+            navIndicatorTargetW = targetWidth;
+            return;
+        }
+        if (startX == targetX && currentWidth == targetWidth && navIndicatorScreen == index) {
+            // Same tab tapped again: a small pulse keeps the tap responsive.
+            navIndicator.animate().cancel();
+            navIndicator.setScaleX(1f);
+            navIndicator.setScaleY(1f);
+            navIndicator.animate()
+                    .scaleX(1.04f).scaleY(1.04f).setDuration(90)
+                    .withEndAction(() -> navIndicator.animate()
+                            .scaleX(1f).scaleY(1f).setDuration(150).start())
+                    .start();
+            return;
+        }
+        navIndicatorScreen = index;
+        navIndicatorTargetX = Math.round(targetX);
+        navIndicatorTargetW = targetWidth;
+        final float dx = targetX - startX;
+        final int dw = targetWidth - currentWidth;
+        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(300L);
+        anim.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 0.9f, 0.3f, 1f));
+        anim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            navIndicator.setTranslationX(startX + dx * f);
+            int w = Math.round(currentWidth + dw * f);
+            if (w < 1) w = 1;
+            if (lp.width != w) {
+                lp.width = w;
+                navIndicator.setLayoutParams(lp);
+            }
+        });
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                // A replaced animation must not touch the pill anymore.
+                if (navIndicatorAnim != animation) return;
+                navIndicatorAnim = null;
+                if (navIndicator == null) return;
+                navIndicator.setTranslationX(targetX);
+                if (lp.width != targetWidth) {
+                    lp.width = targetWidth;
+                    navIndicator.setLayoutParams(lp);
+                }
+            }
+
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                if (navIndicatorAnim == animation) navIndicatorAnim = null;
+            }
+        });
+        navIndicatorAnim = anim;
+        anim.start();
+    }
+
     private void styleNavItem(LinearLayout item, ImageView icon, TextView label, boolean active) {
-        item.setBackground(active ? round(NAV_ACTIVE, 24, 0) : null);
+        // The sliding pill behind the item draws the active background.
+        item.setBackground(null);
         int color = active ? TEXT : FAINT;
         icon.setColorFilter(color);
         label.setTextColor(color);
@@ -2289,6 +2627,39 @@ public class MainActivity extends Activity {
 
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
         return valueView;
+    }
+
+    /** A row whose option is on/off, with an iOS-style shadcn switch. */
+    private ShadcnSwitch addSwitchRow(LinearLayout parent, int iconRes, int nameRes,
+                                      boolean checked,
+                                      ShadcnSwitch.OnCheckedChangeListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        iconParams.setMargins(0, 0, dp(12), 0);
+        row.addView(icon, iconParams);
+
+        TextView nameView = label(getString(nameRes), 14, TEXT, false);
+        row.addView(nameView, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        ShadcnSwitch toggle = new ShadcnSwitch(this, lightTheme);
+        toggle.setChecked(checked, false);
+        toggle.setOnCheckedChangeListener(listener);
+        LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        switchParams.setMargins(dp(12), 0, 0, 0);
+        row.addView(toggle, switchParams);
+
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> toggle.performClick());
+        parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        return toggle;
     }
 
     private void divider(LinearLayout parent) {
@@ -2398,6 +2769,10 @@ public class MainActivity extends Activity {
         int[] size = nativeSize();
         int screenWidth = Math.max(2, size[0]);
         int screenHeight = Math.max(2, size[1]);
+        if (force16x9()) {
+            // Same frame size the recorder uses when 16:9 is forced.
+            return ScreenRecorder.forced16x9Size(screenWidth, screenHeight, width);
+        }
         int outWidth;
         int outHeight;
         if (width <= 0) {
@@ -2410,6 +2785,10 @@ public class MainActivity extends Activity {
         }
         // Same limit the recorder uses, so the label matches the real video.
         return ScreenRecorder.limitToPlayable(outWidth, outHeight);
+    }
+
+    private boolean force16x9() {
+        return "16:9".equals(aspectRatio);
     }
 
     private String dims(int width) {
@@ -2426,8 +2805,14 @@ public class MainActivity extends Activity {
     }
 
     private String resolutionLabel() {
-        if (perfMode) return getString(R.string.value_native, dims(0));
-        if (resWidth <= 0) return getString(R.string.value_native, dims(0));
+        if (perfMode) {
+            return getString(force16x9() ? R.string.value_native_16_9 : R.string.value_native,
+                    dims(0));
+        }
+        if (resWidth <= 0) {
+            return getString(force16x9() ? R.string.value_native_16_9 : R.string.value_native,
+                    dims(0));
+        }
         return getString(R.string.value_class_size, resolutionClass(resWidth), dims(resWidth));
     }
 
@@ -2446,7 +2831,8 @@ public class MainActivity extends Activity {
 
     private String summaryLine() {
         // The chosen area is what the video holds, whatever the resolution is.
-        String size = !perfMode && prefs.getBoolean("regionOn", false)
+        // With 16:9 forced the output is the 16:9 frame instead.
+        String size = !force16x9() && !perfMode && prefs.getBoolean("regionOn", false)
                 ? getString(R.string.value_region_custom, regionSize()[0], regionSize()[1])
                 : dims(perfMode ? 0 : resWidth);
         int effectiveBitrate = perfMode
@@ -2463,10 +2849,23 @@ public class MainActivity extends Activity {
                         : bitrateMbps));
         setValue(fpsValueView, getString(R.string.value_fps, effectiveFps()));
         setValue(codecValueView, codecLabel());
-        setValue(performanceValueView, getString(perfMode
-                ? R.string.performance_on
-                : R.string.performance_off));
+        if (performanceSwitch != null) performanceSwitch.setChecked(perfMode, false);
+        if (aspectRatioValueView != null) {
+            setValue(aspectRatioValueView, getString(force16x9()
+                    ? R.string.aspect_16_9 : R.string.aspect_original));
+        }
+        if (countdownValueView != null) {
+            setValue(countdownValueView, countdownSec <= 0
+                    ? getString(R.string.value_countdown_off)
+                    : getString(R.string.value_countdown_sec, countdownSec));
+        }
         setValue(heroBody, summaryLine());
+    }
+
+    private void updateSampleRateValue() {
+        if (sampleRateValueView == null) return;
+        setValue(sampleRateValueView, getString(sampleRate == 44100
+                ? R.string.value_sample_rate_44100 : R.string.value_sample_rate_48000));
     }
 
     private void updateAudioValue() {
@@ -2520,9 +2919,68 @@ public class MainActivity extends Activity {
                     getString(R.string.dialog_cancel), null);
             return;
         }
-        Toast.makeText(this, ShizukuBridge.allowed()
-                ? R.string.shizuku_connected_toast : R.string.shizuku_no_permission,
-                Toast.LENGTH_SHORT).show();
+        if (ShizukuBridge.allowed()) {
+            showCard(getString(R.string.shizuku_need_title),
+                    getString(R.string.shizuku_connected_body),
+                    getString(R.string.dialog_ok), null, null, null);
+            return;
+        }
+        if (ShizukuBridge.isPreV11()) {
+            showCard(getString(R.string.shizuku_need_title),
+                    getString(R.string.shizuku_pre_v11_body),
+                    getString(R.string.island_open_shizuku), this::openShizukuApp,
+                    getString(R.string.dialog_cancel), null);
+            return;
+        }
+        // Shizuku is running but DenRecorder may not use it yet: the grant
+        // button brings up Shizuku's own allow/deny dialog.
+        showCard(getString(R.string.shizuku_need_title),
+                getString(R.string.shizuku_body),
+                getString(R.string.shizuku_grant), this::requestShizukuPermission,
+                getString(R.string.dialog_cancel), null);
+    }
+
+    private void requestShizukuPermission() {
+        if (!ShizukuBridge.running()) {
+            openShizukuStatus();
+            return;
+        }
+        if (ShizukuBridge.allowed()) {
+            Toast.makeText(this, R.string.shizuku_granted_toast, Toast.LENGTH_SHORT).show();
+            updateShizukuValue();
+            return;
+        }
+        if (!ShizukuBridge.requestPermission(REQ_SHIZUKU)) {
+            showShizukuGrantFailed();
+        }
+    }
+
+    private void onShizukuPermissionResult(int requestCode, int grantResult) {
+        if (requestCode != REQ_SHIZUKU) return;
+        runOnUiThread(() -> {
+            updateShizukuValue();
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, R.string.shizuku_granted_toast, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!ShizukuBridge.running()) {
+                openShizukuStatus();
+                return;
+            }
+            // Shizuku can silently return "denied" when the user picked
+            // "don't ask again"; the card offers both ways forward.
+            showCard(getString(R.string.shizuku_need_title),
+                    getString(R.string.shizuku_denied_body),
+                    getString(R.string.shizuku_try_again), this::requestShizukuPermission,
+                    getString(R.string.island_open_shizuku), this::openShizukuApp);
+        });
+    }
+
+    private void showShizukuGrantFailed() {
+        showCard(getString(R.string.shizuku_need_title),
+                getString(R.string.shizuku_grant_failed_body),
+                getString(R.string.island_open_shizuku), this::openShizukuApp,
+                getString(R.string.dialog_cancel), null);
     }
 
     // ---------- Updates ----------
@@ -2708,6 +3166,30 @@ public class MainActivity extends Activity {
 
     // ---------- Dialogs ----------
 
+    /** Widest a dialog card may get, leaving a margin on narrow and wide screens. */
+    private int dialogCardWidth() {
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int safeWidth = Math.max(dp(200), screenWidth - insetLeft - insetRight);
+        return Math.min(dp(420), Math.max(dp(220), safeWidth - dp(44)));
+    }
+
+    /** How tall a dialog may grow before its text or list scrolls. */
+    private int dialogMaxHeight() {
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int safeHeight = Math.max(dp(200), screenHeight - insetTop - insetBottom);
+        return Math.max(dp(160), safeHeight - dp(44));
+    }
+
+    /** Wraps a dialog card in a centered holder so it stays balanced in landscape. */
+    private void mountDialogCard(Dialog dialog, LinearLayout card) {
+        FrameLayout holder = new FrameLayout(this);
+        holder.setPadding(dp(22), dp(22), dp(22), dp(22));
+        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(
+                dialogCardWidth(), WRAP, Gravity.CENTER);
+        holder.addView(card, cardParams);
+        dialog.setContentView(holder);
+    }
+
     /** Cards pop in with a slight scale instead of just appearing. */
     private void animateDialogIn(View card) {
         if (card == null) return;
@@ -2738,7 +3220,10 @@ public class MainActivity extends Activity {
 
         TextView bodyView = label(body, 13, MUTED, false);
         bodyView.setLineSpacing(dp(3), 1f);
-        card.addView(bodyView, lp(MATCH, WRAP, 0, 10, 0, 0));
+        MaxHeightScrollView bodyScroll = new MaxHeightScrollView(this,
+                Math.max(dp(80), dialogMaxHeight() - dp(180)));
+        bodyScroll.addView(bodyView, new ScrollView.LayoutParams(MATCH, WRAP));
+        card.addView(bodyScroll, lp(MATCH, WRAP, 0, 10, 0, 0));
 
         if (primaryText != null) {
             Button primaryButton = new Button(this);
@@ -2770,10 +3255,7 @@ public class MainActivity extends Activity {
             card.addView(secondaryButton, lp(MATCH, dp(44), 0, 4, 0, 0));
         }
 
-        FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(22), dp(22), dp(22), dp(22));
-        holder.addView(card, new FrameLayout.LayoutParams(MATCH, WRAP));
-        dialog.setContentView(holder);
+        mountDialogCard(dialog, card);
 
         Window window = dialog.getWindow();
         if (window != null) {
@@ -2810,7 +3292,10 @@ public class MainActivity extends Activity {
         card.setPadding(dp(20), dp(20), dp(20), dp(14));
 
         card.addView(label(title, 17, TEXT, true), lp(MATCH, WRAP, 0, 0, 0, 0));
-        card.addView(content, lp(MATCH, WRAP, 0, 14, 0, 0));
+        MaxHeightScrollView contentScroll = new MaxHeightScrollView(this,
+                Math.max(dp(80), dialogMaxHeight() - dp(190)));
+        contentScroll.addView(content, new ScrollView.LayoutParams(MATCH, WRAP));
+        card.addView(contentScroll, lp(MATCH, WRAP, 0, 14, 0, 0));
 
         Button primaryButton = new Button(this);
         primaryButton.setAllCaps(false);
@@ -2839,10 +3324,7 @@ public class MainActivity extends Activity {
             card.addView(secondaryButton, lp(MATCH, dp(44), 0, 4, 0, 0));
         }
 
-        FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(22), dp(22), dp(22), dp(22));
-        holder.addView(card, new FrameLayout.LayoutParams(MATCH, WRAP));
-        dialog.setContentView(holder);
+        mountDialogCard(dialog, card);
 
         Window window = dialog.getWindow();
         if (window != null) {
@@ -2907,7 +3389,8 @@ public class MainActivity extends Activity {
             rows.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
         }
 
-        ScrollView scroller = new ScrollView(this);
+        MaxHeightScrollView scroller = new MaxHeightScrollView(this,
+                Math.max(dp(120), dialogMaxHeight() - dp(110)));
         scroller.setVerticalScrollBarEnabled(false);
         scroller.addView(rows, new ScrollView.LayoutParams(MATCH, WRAP));
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(MATCH,
@@ -2924,10 +3407,7 @@ public class MainActivity extends Activity {
         cancel.setOnClickListener(v -> dialog.dismiss());
         card.addView(cancel, lp(MATCH, dp(44), 0, 6, 0, 0));
 
-        FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(22), dp(22), dp(22), dp(22));
-        holder.addView(card, new FrameLayout.LayoutParams(MATCH, WRAP));
-        dialog.setContentView(holder);
+        mountDialogCard(dialog, card);
 
         Window window = dialog.getWindow();
         if (window != null) {
@@ -3105,7 +3585,8 @@ public class MainActivity extends Activity {
         final String[] names = new String[widths.length];
         for (int i = 0; i < widths.length; i++) {
             names[i] = widths[i] == 0
-                    ? getString(R.string.value_native, dims(0))
+                    ? getString(force16x9() ? R.string.value_native_16_9 : R.string.value_native,
+                            dims(0))
                     : getString(R.string.value_class_size,
                             resolutionClass(widths[i]), dims(widths[i]));
         }
@@ -3116,6 +3597,39 @@ public class MainActivity extends Activity {
         showChoices(getString(R.string.title_resolution), names, checked, which -> {
             resWidth = widths[which];
             prefs.edit().putInt("resWidth", resWidth).apply();
+            updateQualityValues();
+        });
+    }
+
+    private void chooseAspectRatio() {
+        if (blockWhileRecording()) return;
+        final String[] values = {"original", "16:9"};
+        final String[] names = {
+                getString(R.string.aspect_original),
+                getString(R.string.aspect_16_9)
+        };
+        showChoices(getString(R.string.title_aspect_ratio), names,
+                force16x9() ? 1 : 0, which -> {
+                    aspectRatio = values[which];
+                    prefs.edit().putString("aspectRatio", aspectRatio).apply();
+                    updateQualityValues();
+                });
+    }
+
+    private void chooseCountdown() {
+        if (blockWhileRecording()) return;
+        final int[] values = {0, 3, 5, 10};
+        final String[] names = new String[values.length];
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) {
+            names[i] = values[i] <= 0
+                    ? getString(R.string.value_countdown_off)
+                    : getString(R.string.value_countdown_sec, values[i]);
+            if (values[i] == countdownSec) checked = i;
+        }
+        showChoices(getString(R.string.title_countdown), names, checked, which -> {
+            countdownSec = values[which];
+            prefs.edit().putInt("countdownSec", countdownSec).apply();
             updateQualityValues();
         });
     }
@@ -3284,8 +3798,8 @@ public class MainActivity extends Activity {
      * The floating button with rectangle, circle, pause and stop. Android needs
      * the "display over other apps" grant before anything can be drawn.
      */
-    private void toggleDrawOverlay() {
-        drawOverlay = !drawOverlay;
+    private void onDrawSwitch(ShadcnSwitch toggle, boolean on) {
+        drawOverlay = on;
         prefs.edit().putBoolean("drawOverlay", drawOverlay).apply();
         updateDrawValue();
         if (drawOverlay && !DrawOverlayService.canDraw(this)) {
@@ -3377,11 +3891,11 @@ public class MainActivity extends Activity {
     }
 
     private void updateDrawValue() {
-        if (drawValueView == null) return;
-        int res = !drawOverlay ? R.string.value_draw_off
-                : DrawOverlayService.canDraw(this) ? R.string.value_draw_on
-                : R.string.value_draw_need;
-        setValue(drawValueView, getString(res));
+        if (drawSwitch != null) drawSwitch.setChecked(drawOverlay, false);
+        if (drawNeedHint != null) {
+            boolean need = drawOverlay && !DrawOverlayService.canDraw(this);
+            drawNeedHint.setVisibility(need ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void chooseBitrate() {
@@ -3420,9 +3934,12 @@ public class MainActivity extends Activity {
      * Caps the recording at 60 fps so a game running next to it keeps its
      * frame rate. Turning it off lets the picked frame rate through.
      */
-    private void togglePerformance() {
-        if (blockWhileRecording()) return;
-        perfMode = !perfMode;
+    private void onPerformanceSwitch(ShadcnSwitch toggle, boolean on) {
+        if (blockWhileRecording()) {
+            toggle.setChecked(perfMode, true);
+            return;
+        }
+        perfMode = on;
         prefs.edit().putBoolean("perfMode", perfMode).apply();
         if (perfMode) {
             DrawOverlayService.stop(this);
@@ -3469,6 +3986,21 @@ public class MainActivity extends Activity {
             prefs.edit().putInt("audio", audioSource).apply();
             updateAudioValue();
         });
+    }
+
+    private void chooseSampleRate() {
+        if (blockWhileRecording()) return;
+        final int[] values = {48000, 44100};
+        final String[] names = {
+                getString(R.string.value_sample_rate_48000),
+                getString(R.string.value_sample_rate_44100)
+        };
+        showChoices(getString(R.string.title_sample_rate), names,
+                sampleRate == 44100 ? 1 : 0, which -> {
+                    sampleRate = values[which];
+                    prefs.edit().putInt("sampleRate", sampleRate).apply();
+                    updateSampleRateValue();
+                });
     }
 
     private void chooseLanguage() {
@@ -3521,25 +4053,43 @@ public class MainActivity extends Activity {
 
     // ---------- Super Island (beta) ----------
 
-    private void chooseIsland() {
-        final boolean on = Island.enabled(this);
-        String body = getString(R.string.island_body);
-        if (on) body = getString(R.string.island_body_on);
-        showCard(getString(R.string.island_title), body,
-                getString(on ? R.string.island_disable : R.string.island_enable),
-                on ? this::disableIsland : this::enableIslandIfAuthorized,
-                getString(R.string.dialog_cancel), null);
+    private void updateIslandValue() {
+        if (islandSwitch != null) islandSwitch.setChecked(Island.enabled(this), false);
+        if (islandModeValueView != null) {
+            setValue(islandModeValueView, getString(Island.onlyWhenPulled(this)
+                    ? R.string.island_mode_pull : R.string.island_mode_always));
+        }
     }
 
-    private void updateIslandValue() {
-        if (islandValueView == null) return;
-        int res;
-        if (!Island.enabled(this)) res = R.string.island_value_off;
-        else if (Island.allowed(this)) res = R.string.island_value_on;
-        else res = R.string.island_value_need;
-        setValue(islandValueView, getString(res));
-        setValue(islandModeValueView, getString(Island.onlyWhenPulled(this)
-                ? R.string.island_mode_pull : R.string.island_mode_always));
+    /** The Super Island switch: on needs the Xiaomi authorization first. */
+    private void onIslandSwitch(ShadcnSwitch toggle, boolean on) {
+        if (!Island.isXiaomi()) {
+            toggle.setChecked(false, true);
+            Toast.makeText(this, R.string.island_no_xiaomi, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!on) {
+            disableIsland();
+            toggle.setChecked(false, false);
+            return;
+        }
+        Island.forgetVerdict();
+        if (Island.allowed(this)) {
+            Island.setEnabled(this, true);
+            updateIslandValue();
+            Island.showTest(this);
+            handler.postDelayed(() -> Island.hideTest(this), 15_000);
+            showCard(getString(R.string.island_done_title),
+                    getString(R.string.island_done_body),
+                    getString(R.string.dialog_ok), null, null, null);
+            return;
+        }
+        // Not approved yet: snap the switch back and explain what is missing.
+        toggle.setChecked(false, true);
+        showCard(getString(R.string.island_permission_title),
+                getString(R.string.island_permission_body),
+                getString(R.string.island_permission_docs), this::openIslandPermissionDocs,
+                getString(R.string.dialog_cancel), null);
     }
 
     /** The island can wait for a pull of the status bar, or stay visible. */

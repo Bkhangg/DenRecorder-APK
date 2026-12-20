@@ -170,7 +170,7 @@
     <string name="notification_paused">En pausa</string>
     <string name="hero_paused_title">En pausa</string>
     <string name="row_github">GitHub</string>
-    <string name="github_link">Bkhangg/DenRecorder</string>
+    <string name="github_link">Bkhangg/DenRecorder-APK</string>
     <string name="github_failed">No se pudo abrir GitHub</string>
     <string name="row_credit">Crédito</string>
     <string name="value_native">Nativo · %1$s</string>

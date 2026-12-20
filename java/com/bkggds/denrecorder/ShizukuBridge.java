@@ -3,10 +3,12 @@ package com.bkggds.denrecorder;
 import android.content.Context;
 import android.content.pm.PackageManager;
 
+import rikka.shizuku.Shizuku;
+
 
 /**
- * Passive status checks for optional Shizuku integration. DenRecorder does not
- * use Shizuku to execute commands or grant permissions.
+ * Shizuku integration: status checks and the permission request flow. DenRecorder
+ * does not use Shizuku to execute commands or grant system permissions.
  */
 public final class ShizukuBridge {
 
@@ -30,7 +32,7 @@ public final class ShizukuBridge {
     /** Shizuku is installed and its service is running right now. */
     public static boolean running() {
         try {
-            return rikka.shizuku.Shizuku.pingBinder();
+            return Shizuku.pingBinder();
         } catch (Throwable e) {
             return false;
         }
@@ -39,11 +41,54 @@ public final class ShizukuBridge {
     /** The user allowed this app in Shizuku. */
     public static boolean allowed() {
         try {
-            return rikka.shizuku.Shizuku.checkSelfPermission()
+            return Shizuku.checkSelfPermission()
                     == PackageManager.PERMISSION_GRANTED;
         } catch (Throwable e) {
             return false;
         }
+    }
+
+    /** Shizuku versions before v11 cannot show the permission dialog. */
+    public static boolean isPreV11() {
+        try {
+            return Shizuku.isPreV11();
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** True when the user turned the permission down before. */
+    public static boolean shouldShowRequestPermissionRationale() {
+        try {
+            return Shizuku.shouldShowRequestPermissionRationale();
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** Asks Shizuku to show its allow/deny dialog; the answer comes to a listener. */
+    public static boolean requestPermission(int requestCode) {
+        try {
+            Shizuku.requestPermission(requestCode);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    public static boolean addPermissionListener(Shizuku.OnRequestPermissionResultListener listener) {
+        try {
+            Shizuku.addRequestPermissionResultListener(listener);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    public static void removePermissionListener(Shizuku.OnRequestPermissionResultListener listener) {
+        try {
+            Shizuku.removeRequestPermissionResultListener(listener);
+        } catch (Throwable ignored) { }
     }
 
     /** Whether the phone already granted the Xiaomi island permission to us. */

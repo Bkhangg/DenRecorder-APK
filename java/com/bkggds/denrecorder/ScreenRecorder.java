@@ -80,6 +80,10 @@ public class ScreenRecorder {
     /** {left, top, width, height} as parts of the screen, or null for it all. */
     private final float[] region;
     private String codecLabel = "AVC";
+    /** Audio capture rate: 48 kHz by default, 44.1 kHz when picked in Settings. */
+    private int sampleRate = SAMPLE_RATE;
+    /** Force a 16:9 output frame with black bars, fitting the whole picture inside. */
+    private boolean force16x9;
 
     private MediaCodec videoCodec;
     private MediaCodec audioCodec;
@@ -211,6 +215,34 @@ public class ScreenRecorder {
         return paused;
     }
 
+    /** Picks the audio capture rate; start() falls back to the other rate if it fails. */
+    public void setSampleRate(int rate) {
+        if (rate > 0) sampleRate = rate;
+    }
+
+    /** Letterboxes the picture into a 16:9 frame instead of filling the output. */
+    public void setForce16x9(boolean on) {
+        force16x9 = on;
+    }
+
+    /**
+     * Output size for a forced 16:9 frame. The picked width is the short side
+     * (480, 720, 1080, 1440, 2160); 0 keeps the screen's short side. The frame
+     * is turned the same way as the source, so a portrait screen gives 9:16.
+     */
+    public static int[] forced16x9Size(int screenWidth, int screenHeight, int requestedWidth) {
+        int shortSide = requestedWidth > 0 ? requestedWidth
+                : Math.min(Math.max(2, screenWidth), Math.max(2, screenHeight));
+        int shortEven = Math.max(2, shortSide) & ~1;
+        // Round to the nearest even number: 480p gives 854, not 852.
+        int longEven = (int) (Math.round(shortEven * 16.0 / 18.0) * 2L);
+        if (longEven < 2) longEven = 2;
+        boolean landscape = screenWidth >= screenHeight;
+        int w = landscape ? longEven : shortEven;
+        int h = landscape ? shortEven : longEven;
+        return limitToPlayable(w, h);
+    }
+
     private void requestSyncFrame() {
         try {
             android.os.Bundle params = new android.os.Bundle();
@@ -292,12 +324,16 @@ public class ScreenRecorder {
             }
         }
 
-        if (cropRegion != null) {
+        if (cropRegion != null || force16x9) {
             // The whole screen is mirrored into GL and the chosen part of it is
-            // drawn onto the encoder's surface.
-            cropMirror = new CropMirror(projection, cropRegion,
+            // drawn onto the encoder's surface. A forced 16:9 frame uses the
+            // same path even for the whole screen, fitting the picture between
+            // black bars instead of cropping or stretching it.
+            cropMirror = new CropMirror(projection,
+                    cropRegion != null ? cropRegion
+                            : new Rect(0, 0, nativeWidth & ~1, nativeHeight & ~1),
                     nativeWidth, nativeHeight, dpi,
-                    inputSurface, width, height, fps);
+                    inputSurface, width, height, fps, force16x9);
             cropMirror.start();
         } else {
             virtualDisplay = projection.createVirtualDisplay(
@@ -494,20 +530,29 @@ public class ScreenRecorder {
         // to the encoder's alignment, the native screen, then whatever the encoder
         // claims to support.
         List<int[]> candidates = new ArrayList<>();
-        int presetWidth = cropRegion != null ? 0 : requestedWidth;
-        int[] target = presetWidth > 0
-                ? scaledSize(screenWidth, screenHeight, presetWidth)
-                : new int[]{screenWidth & ~1, screenHeight & ~1};
-        if (capToScreen && (target[0] > screenWidth || target[1] > screenHeight)) {
-            // Same picture, less work: never encode more pixels than the screen
-            // has, which is what a game at 120 fps needs.
-            target = new int[]{screenWidth & ~1, screenHeight & ~1};
+        if (force16x9) {
+            // Only 16:9 candidates: the fallbacks below use the screen's own
+            // aspect, which would quietly undo the frame the user asked for.
+            int[] target = forced16x9Size(screenWidth, screenHeight, requestedWidth);
+            addCandidate(candidates, target);
+            addCandidate(candidates, aligned16x9Fallback(target, alignW, alignH));
+            addCandidate(candidates, new int[]{align(target[0], alignW), align(target[1], alignH)});
+        } else {
+            int presetWidth = cropRegion != null ? 0 : requestedWidth;
+            int[] target = presetWidth > 0
+                    ? scaledSize(screenWidth, screenHeight, presetWidth)
+                    : new int[]{screenWidth & ~1, screenHeight & ~1};
+            if (capToScreen && (target[0] > screenWidth || target[1] > screenHeight)) {
+                // Same picture, less work: never encode more pixels than the screen
+                // has, which is what a game at 120 fps needs.
+                target = new int[]{screenWidth & ~1, screenHeight & ~1};
+            }
+            addCandidate(candidates, target);
+            addCandidate(candidates, new int[]{align(target[0], alignW), align(target[1], alignH)});
+            addCandidate(candidates, new int[]{screenWidth & ~1, screenHeight & ~1});
+            addCandidate(candidates, new int[]{align(screenWidth, alignW), align(screenHeight, alignH)});
+            addCandidate(candidates, chooseVideoSize(caps, screenWidth, screenHeight));
         }
-        addCandidate(candidates, target);
-        addCandidate(candidates, new int[]{align(target[0], alignW), align(target[1], alignH)});
-        addCandidate(candidates, new int[]{screenWidth & ~1, screenHeight & ~1});
-        addCandidate(candidates, new int[]{align(screenWidth, alignW), align(screenHeight, alignH)});
-        addCandidate(candidates, chooseVideoSize(caps, screenWidth, screenHeight));
 
         // Frame rates to try: performance mode must never fall back to a rate
         // above its requested cap, or it can unexpectedly compete with a game.
@@ -640,6 +685,43 @@ public class ScreenRecorder {
                 (int) Math.max(2, scaledWidth & ~1),
                 (int) Math.max(2, scaledHeight & ~1)
         };
+    }
+
+    /**
+     * A true 16:9 size that also obeys the encoder's width and height
+     * alignment, used only when the exact target is rejected by the codec.
+     */
+    private static int[] aligned16x9Fallback(int[] target, int alignW, int alignH) {
+        int w = target[0];
+        int h = target[1];
+        if (w % alignW == 0 && h % alignH == 0) return target;
+        long a = Math.max(2, alignW);
+        long b = Math.max(2, alignH);
+        long stepA = a / gcd(a, 16L);
+        long stepB = b / gcd(b, 9L);
+        long step = stepA / gcd(stepA, stepB) * stepB;
+        int shortSide = Math.min(w, h);
+        long k = Math.max(step, Math.round(shortSide / 9.0 / step) * step);
+        long lw = 16L * k;
+        long lh = 9L * k;
+        if (lw > 3840 || lh > 3840) {
+            // Too far up after rounding: scale down while keeping 16:9.
+            long fitK = Math.max(step, k - step);
+            lw = 16L * fitK;
+            lh = 9L * fitK;
+        }
+        int outW = w >= h ? (int) lw : (int) lh;
+        int outH = w >= h ? (int) lh : (int) lw;
+        return new int[]{Math.max(2, outW & ~1), Math.max(2, outH & ~1)};
+    }
+
+    private static long gcd(long a, long b) {
+        while (b != 0) {
+            long t = a % b;
+            a = b;
+            b = t;
+        }
+        return a == 0 ? 1 : a;
     }
 
     private static void addCandidate(List<int[]> candidates, int[] size) {
@@ -784,65 +866,84 @@ public class ScreenRecorder {
             audioActive = false;
             return;
         }
-        int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+        int preferred = sampleRate > 0 ? sampleRate : SAMPLE_RATE;
+        int[] rates = preferred == 44100
+                ? new int[]{44100, 48000}
+                : preferred == 48000
+                ? new int[]{48000, 44100}
+                : new int[]{preferred, 48000, 44100};
+        Exception lastError = null;
+        for (int rate : rates) {
+            try {
+                prepareAudioAt(rate);
+                sampleRate = rate;
+                audioActive = true;
+                if (rate != preferred) {
+                    Log.i(TAG, "Audio rate " + preferred + " Hz unavailable, using " + rate + " Hz");
+                }
+                return;
+            } catch (Exception e) {
+                lastError = e;
+                Log.w(TAG, "Audio setup failed at " + rate + " Hz", e);
+                releaseAudioSetup();
+            }
+        }
+        Log.w(TAG, "Audio capture setup failed, recording video only", lastError);
+        audioActive = false;
+    }
+
+    /** Opens the capture record(s) and AAC encoder at one rate; throws on failure. */
+    private void prepareAudioAt(int rate) throws Exception {
+        int minBuf = AudioRecord.getMinBufferSize(rate,
                 AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBuf <= 0) minBuf = 16_384;
         int bufSize = Math.max(minBuf * 2, 32_768);
 
         AudioFormat format = new AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(SAMPLE_RATE)
+                .setSampleRate(rate)
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                 .build();
 
-        try {
-            boolean internal = (audioSource == AUDIO_INTERNAL
-                    || audioSource == AUDIO_INTERNAL_MIC)
-                    && Build.VERSION.SDK_INT >= 29
-                    && projection != null;
+        boolean internal = (audioSource == AUDIO_INTERNAL
+                || audioSource == AUDIO_INTERNAL_MIC)
+                && Build.VERSION.SDK_INT >= 29
+                && projection != null;
 
-            AudioRecord record;
-            AudioRecord mic = null;
-            if (internal) {
-                record = playbackRecord(format, bufSize);
-                if (audioSource == AUDIO_INTERNAL_MIC) mic = micRecord(format, bufSize);
+        AudioRecord record = internal
+                ? playbackRecord(format, bufSize)
+                : micRecord(format, bufSize, rate);
+        audioRecord = record;
+        if (record == null || record.getState() != AudioRecord.STATE_INITIALIZED) {
+            throw new Exception("Microphone/audio capture unavailable at " + rate + " Hz");
+        }
+        if (internal && audioSource == AUDIO_INTERNAL_MIC) {
+            AudioRecord mic = micRecord(format, bufSize, rate);
+            if (mic != null && mic.getState() == AudioRecord.STATE_INITIALIZED) {
+                micRecord = mic;
             } else {
-                record = micRecord(format, bufSize);
-            }
-            if (record.getState() != AudioRecord.STATE_INITIALIZED) {
-                record.release();
-                if (mic != null) {
-                    try { mic.release(); } catch (Exception ignored) { }
-                }
-                throw new Exception("Microphone/audio capture unavailable");
-            }
-            if (mic != null && mic.getState() != AudioRecord.STATE_INITIALIZED) {
                 // Device sound alone is better than no sound at all.
                 Log.w(TAG, "Microphone unavailable, keeping the device sound only");
-                try { mic.release(); } catch (Exception ignored) { }
-                mic = null;
+                try { if (mic != null) mic.release(); } catch (Exception ignored) { }
             }
-            audioRecord = record;
-            micRecord = mic;
-
-            MediaFormat audioFormat = MediaFormat.createAudioFormat(MIME_AUDIO, SAMPLE_RATE, CHANNELS);
-            audioFormat.setInteger(MediaFormat.KEY_AAC_PROFILE,
-                    MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-            audioFormat.setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE);
-            audioFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
-            audioCodec = MediaCodec.createEncoderByType(MIME_AUDIO);
-            audioCodec.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            audioActive = true;
-        } catch (Exception e) {
-            Log.w(TAG, "Audio capture setup failed, recording video only", e);
-            audioActive = false;
-            try { if (audioRecord != null) audioRecord.release(); } catch (Exception ignored) { }
-            audioRecord = null;
-            try { if (micRecord != null) micRecord.release(); } catch (Exception ignored) { }
-            micRecord = null;
-            try { if (audioCodec != null) audioCodec.release(); } catch (Exception ignored) { }
-            audioCodec = null;
         }
+
+        MediaFormat audioFormat = MediaFormat.createAudioFormat(MIME_AUDIO, rate, CHANNELS);
+        audioFormat.setInteger(MediaFormat.KEY_AAC_PROFILE,
+                MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+        audioFormat.setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE);
+        audioFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+        audioCodec = MediaCodec.createEncoderByType(MIME_AUDIO);
+        audioCodec.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+    }
+
+    private void releaseAudioSetup() {
+        try { if (audioRecord != null) audioRecord.release(); } catch (Exception ignored) { }
+        audioRecord = null;
+        try { if (micRecord != null) micRecord.release(); } catch (Exception ignored) { }
+        micRecord = null;
+        try { if (audioCodec != null) audioCodec.release(); } catch (Exception ignored) { }
+        audioCodec = null;
     }
 
     /** Android 10's playback capture: the app's own output, not the microphone. */
@@ -860,7 +961,7 @@ public class ScreenRecorder {
                 .build();
     }
 
-    private AudioRecord micRecord(AudioFormat format, int bufSize) {
+    private AudioRecord micRecord(AudioFormat format, int bufSize, int rate) {
         if (Build.VERSION.SDK_INT >= 23) {
             return new AudioRecord.Builder()
                     .setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -868,7 +969,7 @@ public class ScreenRecorder {
                     .setBufferSizeInBytes(bufSize)
                     .build();
         }
-        return new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+        return new AudioRecord(MediaRecorder.AudioSource.MIC, rate,
                 AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
     }
 
@@ -974,7 +1075,7 @@ public class ScreenRecorder {
                     in.clear();
                     int count = Math.min(read, in.remaining() / 2);
                     in.order(ByteOrder.nativeOrder()).asShortBuffer().put(pcm, 0, count);
-                    long pts = frames * 1_000_000L / SAMPLE_RATE;
+                    long pts = frames * 1_000_000L / Math.max(1, sampleRate);
                     audioCodec.queueInputBuffer(index, 0, count * 2, pts, 0);
                     frames += count / CHANNELS;
                     audioFrames.set(frames);
@@ -987,7 +1088,7 @@ public class ScreenRecorder {
         try {
             int index = audioCodec.dequeueInputBuffer(10_000);
             if (index >= 0) {
-                long pts = frames * 1_000_000L / SAMPLE_RATE;
+                long pts = frames * 1_000_000L / Math.max(1, sampleRate);
                 audioCodec.queueInputBuffer(index, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
             }
             long deadline = System.currentTimeMillis() + 3000;
@@ -1095,7 +1196,7 @@ public class ScreenRecorder {
 
     void logTimeline() {
         Log.i(TAG, "Timeline: last video pts " + lastVideoPts / 1000
-                + " ms, audio " + (audioActive ? audioFrames.get() * 1000L / SAMPLE_RATE : 0)
+                + " ms, audio " + (audioActive ? audioFrames.get() * 1000L / Math.max(1, sampleRate) : 0)
                 + " ms, paused " + pausedUs.get() / 1000 + " ms");
     }
 
