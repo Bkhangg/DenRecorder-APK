@@ -362,6 +362,9 @@
     <string name="island_channel">Thử Super Island</string>
     <string name="island_test_title">Thử đảo</string>
     <string name="island_test_text">Nếu đảo hiện dòng này thì Super Island đã chạy</string>
+    <string name="island_test_toast">Đang hiện đảo thử trong 30 giây</string>
+    <string name="row_island_test_value">Xem trước 30 giây</string>
+    <string name="row_island_test">Thử đảo</string>
     <string name="island_recording">Đang quay</string>
     <string name="island_paused">Tạm dừng</string>
 

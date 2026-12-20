@@ -76,6 +76,10 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <receiver
+            android:name=".Island$TestReceiver"
+            android:exported="false" />
+
         <service
             android:name=".DrawOverlayService"
             android:exported="false" />

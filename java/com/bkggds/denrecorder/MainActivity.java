@@ -620,43 +620,43 @@ public class MainActivity extends Activity {
         navShadow = new View(this);
         navShadow.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         navShadow.setBackground(new PillShadowDrawable(
-                getResources().getDisplayMetrics().density, 30f, NAV, BORDER, !lightTheme));
+                getResources().getDisplayMetrics().density, 35f, NAV, BORDER, !lightTheme));
         navWrap.addView(navShadow,
-                new FrameLayout.LayoutParams(dp(362), dp(92), Gravity.CENTER));
+                new FrameLayout.LayoutParams(dp(392), dp(102), Gravity.CENTER));
 
         navBar = new FrameLayout(this);
-        navBar.setBackground(round(NAV, 30, BORDER));
-        navWrap.addView(navBar, new FrameLayout.LayoutParams(dp(330), WRAP, Gravity.CENTER));
+        navBar.setBackground(round(NAV, 35, BORDER));
+        navWrap.addView(navBar, new FrameLayout.LayoutParams(dp(360), WRAP, Gravity.CENTER));
 
         navIndicator = new View(this);
-        navIndicator.setBackground(round(NAV_ACTIVE, 24, 0));
-        FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(dp(104), dp(48));
+        navIndicator.setBackground(round(NAV_ACTIVE, 28, 0));
+        FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(dp(116), dp(56));
         indicatorParams.gravity = Gravity.START | Gravity.TOP;
-        indicatorParams.setMargins(0, dp(6), 0, 0);
+        indicatorParams.setMargins(0, dp(7), 0, 0);
         navBar.addView(navIndicator, indicatorParams);
 
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setPadding(dp(6), dp(6), dp(6), dp(6));
+        nav.setPadding(dp(7), dp(7), dp(7), dp(7));
         navBar.addView(nav, new FrameLayout.LayoutParams(MATCH, WRAP));
 
         navRecord = navItem(R.drawable.ic_record, getString(R.string.nav_record));
         navRecordIcon = (ImageView) navRecord.getChildAt(0);
         navRecordLabel = (TextView) navRecord.getChildAt(1);
         navRecord.setOnClickListener(v -> showScreen(0));
-        nav.addView(navRecord, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        nav.addView(navRecord, new LinearLayout.LayoutParams(0, dp(56), 1f));
 
         navRecordings = navItem(R.drawable.ic_video, getString(R.string.nav_recordings));
         navRecordingsIcon = (ImageView) navRecordings.getChildAt(0);
         navRecordingsLabel = (TextView) navRecordings.getChildAt(1);
         navRecordings.setOnClickListener(v -> showScreen(2));
-        nav.addView(navRecordings, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        nav.addView(navRecordings, new LinearLayout.LayoutParams(0, dp(56), 1f));
 
         navSettings = navItem(R.drawable.ic_settings, getString(R.string.nav_settings));
         navSettingsIcon = (ImageView) navSettings.getChildAt(0);
         navSettingsLabel = (TextView) navSettings.getChildAt(1);
         navSettings.setOnClickListener(v -> showScreen(1));
-        nav.addView(navSettings, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        nav.addView(navSettings, new LinearLayout.LayoutParams(0, dp(56), 1f));
 
         nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (navIndicator == null) return;
@@ -707,7 +707,7 @@ public class MainActivity extends Activity {
             topBar.setPadding(dp(10), dp(8) + insetTop, dp(10), dp(6));
         }
         if (contentArea != null) contentArea.setPadding(insetLeft, 0, insetRight, 0);
-        int bottomPad = dp(120) + insetBottom;
+        int bottomPad = dp(140) + insetBottom;
         if (homeScroll != null) {
             homeScroll.setPadding(0, dp(6), 0, bottomPad);
             settingsScroll.setPadding(0, dp(6), 0, bottomPad);
@@ -715,8 +715,8 @@ public class MainActivity extends Activity {
         }
         if (navDock != null) {
             // The wrap has 16dp of transparent shadow room under the pill, so
-            // the dock leaves the rest of the 18dp gap.
-            navDock.setPadding(insetLeft, 0, insetRight, Math.max(0, dp(18) + insetBottom - dp(16)));
+            // the dock leaves the rest of the 30dp gap (raised a touch).
+            navDock.setPadding(insetLeft, 0, insetRight, Math.max(0, dp(30) + insetBottom - dp(16)));
         }
         updateLayoutMetrics();
     }
@@ -741,7 +741,7 @@ public class MainActivity extends Activity {
         setCenteredWidth(settingsWrap, contentWidth);
         setCenteredWidth(recordingsWrap, contentWidth);
         if (navBar != null) {
-            int navWidth = Math.min(dp(330), Math.max(dp(200), safeWidth - dp(24)));
+            int navWidth = Math.min(dp(360), Math.max(dp(220), safeWidth - dp(24)));
             ViewGroup.LayoutParams raw = navBar.getLayoutParams();
             if (raw instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
@@ -755,7 +755,7 @@ public class MainActivity extends Activity {
                 if (sraw instanceof FrameLayout.LayoutParams) {
                     FrameLayout.LayoutParams slp = (FrameLayout.LayoutParams) sraw;
                     int sw = navWidth + dp(32);
-                    int sh = dp(60) + dp(32);
+                    int sh = dp(70) + dp(32);
                     if (slp.width != sw || slp.height != sh) {
                         slp.width = sw;
                         slp.height = sh;
@@ -780,6 +780,8 @@ public class MainActivity extends Activity {
     /** Adds a centered, width-capped list to one of the three scroll screens. */
     private LinearLayout addScrollList(ScrollView scroll, int slot) {
         FrameLayout wrap = new FrameLayout(this);
+        wrap.setClipChildren(false);
+        wrap.setClipToPadding(false);
         ScrollView.LayoutParams wrapParams = new ScrollView.LayoutParams(dp(360), WRAP);
         wrapParams.gravity = Gravity.CENTER_HORIZONTAL;
         scroll.addView(wrap, wrapParams);
@@ -789,6 +791,8 @@ public class MainActivity extends Activity {
 
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
+        list.setClipChildren(false);
+        list.setClipToPadding(false);
         wrap.addView(list, new FrameLayout.LayoutParams(MATCH, WRAP));
         updateLayoutMetrics();
         return list;
@@ -835,6 +839,7 @@ public class MainActivity extends Activity {
         updateBanner.setClickable(true);
         updateBanner.setFocusable(true);
         updateBanner.setVisibility(View.GONE);
+        updateBanner.setElevation(dp(2));
 
         ImageView updateIcon = new ImageView(this);
         updateIcon.setImageResource(R.drawable.ic_update);
@@ -864,6 +869,7 @@ public class MainActivity extends Activity {
         mainButton.setGravity(Gravity.CENTER);
         mainButton.setClickable(true);
         mainButton.setFocusable(true);
+        mainButton.setElevation(dp(3));
 
         mainIcon = new ImageView(this);
         mainButton.addView(mainIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
@@ -875,8 +881,8 @@ public class MainActivity extends Activity {
 
         setMainButton(false);
         mainButton.setOnClickListener(v -> onMainButton());
-        pressEffect(mainButton);
-        list.addView(mainButton, lp(MATCH, dp(52), 0, 16, 0, 0));
+        mainButtonPressEffect(mainButton);
+        list.addView(mainButton, lp(MATCH, dp(54), 0, 16, 0, 0));
 
         TextView hint = label(getString(R.string.hint_home), 12, FAINT, false);
         hint.setLineSpacing(dp(3), 1f);
@@ -1002,6 +1008,9 @@ public class MainActivity extends Activity {
             divider(shizukuCard);
             islandModeValueView = addRow(shizukuCard, R.drawable.ic_rect,
                     R.string.row_island_mode, "", true, this::chooseIslandMode);
+            divider(shizukuCard);
+            addRow(shizukuCard, R.drawable.ic_play, R.string.row_island_test,
+                    getString(R.string.row_island_test_value), true, this::onIslandTest);
             divider(shizukuCard);
             addHint(shizukuCard, R.string.hint_island_beta);
         }
@@ -2552,9 +2561,9 @@ public class MainActivity extends Activity {
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         icon.setColorFilter(FAINT);
-        item.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        item.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
 
-        TextView label = label(text, 13, FAINT, false);
+        TextView label = label(text, 14, FAINT, false);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(WRAP, WRAP);
         labelParams.setMargins(dp(8), 0, 0, 0);
         item.addView(label, labelParams);
@@ -2578,6 +2587,8 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(CARD, 14, BORDER));
         card.setPadding(dp(16), dp(2), dp(16), dp(2));
+        // A quiet lift under every card gives the flat zinc surface depth.
+        card.setElevation(dp(2));
         return card;
     }
 
@@ -2698,7 +2709,7 @@ public class MainActivity extends Activity {
         mainButton.setSelected(recording);
         int background = recording ? RED : PRIMARY;
         int foreground = recording ? Color.WHITE : PRIMARY_FG;
-        mainButton.setBackground(round(background, 12, 0));
+        mainButton.setBackground(mainButtonBackground(background));
         mainLabel.setText(recording ? R.string.stop_recording : R.string.start_recording);
         mainLabel.setTextColor(foreground);
         mainIcon.setImageResource(recording ? R.drawable.ic_stop : R.drawable.ic_record);
@@ -2706,17 +2717,62 @@ public class MainActivity extends Activity {
         if (!changed) return;
         // Start and stop get a short pulse, so the switch is felt as well as seen.
         mainButton.animate().cancel();
-        mainButton.setScaleX(0.97f);
-        mainButton.setScaleY(0.97f);
-        mainButton.animate().scaleX(1f).scaleY(1f).setDuration(240)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(2f))
+        mainButton.setScaleX(0.96f);
+        mainButton.setScaleY(0.96f);
+        mainButton.animate().scaleX(1f).scaleY(1f).setDuration(210)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.7f))
                 .start();
-        mainIcon.setScaleX(0.5f);
-        mainIcon.setScaleY(0.5f);
-        mainIcon.setAlpha(0.3f);
-        mainIcon.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(2.2f))
+        mainIcon.animate().cancel();
+        mainIcon.setScaleX(0.6f);
+        mainIcon.setScaleY(0.6f);
+        mainIcon.setAlpha(0.5f);
+        mainIcon.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.9f))
                 .start();
+    }
+
+    /** Rounded primary background with a soft ripple so a tap answers at once. */
+    private android.graphics.drawable.Drawable mainButtonBackground(int color) {
+        android.content.res.ColorStateList ripple = android.content.res.ColorStateList.valueOf(
+                color == RED ? 0x40FFFFFF : 0x33FFFFFF);
+        return new android.graphics.drawable.RippleDrawable(ripple, round(color, 14, 0), null);
+    }
+
+    /** Springy press feedback for the start/stop button without waiting. */
+    private void mainButtonPressEffect(final View view) {
+        if (view == null) return;
+        view.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    v.animate().cancel();
+                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(65)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
+                    if (mainIcon != null) {
+                        mainIcon.animate().cancel();
+                        mainIcon.animate().scaleX(0.86f).scaleY(0.86f).setDuration(65)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                .start();
+                    }
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.animate().cancel();
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(190)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.5f))
+                            .start();
+                    if (mainIcon != null) {
+                        mainIcon.animate().cancel();
+                        mainIcon.animate().scaleX(1f).scaleY(1f).setDuration(160)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                .start();
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
     }
 
     private void styleButton(Button button, int background) {
@@ -3183,6 +3239,7 @@ public class MainActivity extends Activity {
     /** Wraps a dialog card in a centered holder so it stays balanced in landscape. */
     private void mountDialogCard(Dialog dialog, LinearLayout card) {
         FrameLayout holder = new FrameLayout(this);
+        holder.setClipChildren(false);
         holder.setPadding(dp(22), dp(22), dp(22), dp(22));
         FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(
                 dialogCardWidth(), WRAP, Gravity.CENTER);
@@ -3215,6 +3272,7 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(CARD, 20, BORDER));
         card.setPadding(dp(20), dp(20), dp(20), dp(14));
+        card.setElevation(dp(8));
 
         card.addView(label(title, 17, TEXT, true), lp(MATCH, WRAP, 0, 0, 0, 0));
 
@@ -3290,6 +3348,7 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(CARD, 20, BORDER));
         card.setPadding(dp(20), dp(20), dp(20), dp(14));
+        card.setElevation(dp(8));
 
         card.addView(label(title, 17, TEXT, true), lp(MATCH, WRAP, 0, 0, 0, 0));
         MaxHeightScrollView contentScroll = new MaxHeightScrollView(this,
@@ -3349,6 +3408,7 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(CARD, 20, BORDER));
         card.setPadding(dp(8), dp(18), dp(8), dp(8));
+        card.setElevation(dp(8));
 
         TextView titleView = label(title, 17, TEXT, true);
         titleView.setPadding(dp(12), 0, dp(12), dp(6));
@@ -4078,7 +4138,6 @@ public class MainActivity extends Activity {
             Island.setEnabled(this, true);
             updateIslandValue();
             Island.showTest(this);
-            handler.postDelayed(() -> Island.hideTest(this), 15_000);
             showCard(getString(R.string.island_done_title),
                     getString(R.string.island_done_body),
                     getString(R.string.dialog_ok), null, null, null);
@@ -4090,6 +4149,24 @@ public class MainActivity extends Activity {
                 getString(R.string.island_permission_body),
                 getString(R.string.island_permission_docs), this::openIslandPermissionDocs,
                 getString(R.string.dialog_cancel), null);
+    }
+
+    /** Shows the demo recording entry without starting a capture. */
+    private void onIslandTest() {
+        if (!Island.isXiaomi()) {
+            Toast.makeText(this, R.string.island_no_xiaomi, Toast.LENGTH_LONG).show();
+            return;
+        }
+        Island.forgetVerdict();
+        if (!Island.allowed(this)) {
+            showCard(getString(R.string.island_permission_title),
+                    getString(R.string.island_permission_body),
+                    getString(R.string.island_permission_docs), this::openIslandPermissionDocs,
+                    getString(R.string.dialog_cancel), null);
+            return;
+        }
+        Island.showTest(this);
+        Toast.makeText(this, R.string.island_test_toast, Toast.LENGTH_SHORT).show();
     }
 
     /** The island can wait for a pull of the status bar, or stay visible. */
@@ -4121,7 +4198,6 @@ public class MainActivity extends Activity {
             Island.setEnabled(this, true);
             updateIslandValue();
             Island.showTest(this);
-            handler.postDelayed(() -> Island.hideTest(this), 15_000);
             showCard(getString(R.string.island_done_title),
                     getString(R.string.island_done_body),
                     getString(R.string.dialog_ok), null, null, null);

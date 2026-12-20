@@ -3,17 +3,25 @@ package com.bkggds.denrecorder;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.util.Locale;
 
 /**
  * Xiaomi HyperOS Super Island (超级岛), beta.
@@ -228,20 +236,23 @@ public final class Island {
         String app = context.getString(R.string.app_name);
         String title = state;
 
+        // The opened island shows the state as its title and the app name with
+        // the running time underneath, so the clock stays visible while the
+        // buttons are on screen too.
         JSONObject baseInfo = new JSONObject()
                 .put("type", 2)
                 .put("title", title)
-                .put("content", app)
+                .put("content", app + " · " + time)
                 .put("subTitle", "")
                 .put("extraTitle", "")
                 .put("specialTitle", "")
                 .put("subContent", "")
                 .put("showDivider", true)
                 .put("showContentDivider", false)
-                .put("colorTitle", "#111111")
-                .put("colorTitleDark", "#ffffff")
-                .put("colorContent", "#333333")
-                .put("colorContentDark", "#cccccc");
+                .put("colorTitle", "#09090B")
+                .put("colorTitleDark", "#FAFAFA")
+                .put("colorContent", "#52525B")
+                .put("colorContentDark", "#D4D4D8");
 
         // The compact summary is only the icon and the timer. HyperOS has a
         // system chronometer (sameWidthDigitInfo with timerInfo), but it only
@@ -293,48 +304,180 @@ public final class Island {
         return new JSONObject().put("param_v2", params);
     }
 
+    // ----- Test entry -----
+
+    private static final String ACTION_TEST_PAUSE = "com.bkggds.denrecorder.island.TEST_PAUSE";
+    private static final String ACTION_TEST_STOP = "com.bkggds.denrecorder.island.TEST_STOP";
+    private static final long TEST_DURATION_MS = 30_000L;
+    private static final Handler testHandler = new Handler(Looper.getMainLooper());
+    private static Context testContext;
+    private static boolean testRunning;
+    private static boolean testPaused;
+    private static long testElapsedMs;
+    private static long testResumedAt;
+
+    private static final Runnable testTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!testRunning) return;
+            postTest();
+            testHandler.postDelayed(this, 1_000L);
+        }
+    };
+
+    private static final Runnable testTimeout = new Runnable() {
+        @Override
+        public void run() {
+            hideTest(testContext);
+        }
+    };
+
+    private static long testElapsed() {
+        return testPaused ? testElapsedMs
+                : testElapsedMs + (SystemClock.elapsedRealtime() - testResumedAt);
+    }
+
+    private static String formatElapsed(long ms) {
+        long seconds = Math.max(0L, ms / 1000L);
+        return String.format(Locale.US, "%02d:%02d", seconds / 60L, seconds % 60L);
+    }
+
     /**
-     * A short, harmless island entry on the record screen, so the user can see
-     * whether the permission really took, without recording anything.
+     * The test entry is a small demo recording: the same state title, the app
+     * name with a live timer under it and the pause/resume and stop buttons the
+     * real recording carries. The buttons only drive this test entry, so the
+     * island can be checked without starting a capture.
      */
     public static void showTest(Context context) {
         try {
+            Context app = context.getApplicationContext();
             NotificationManager nm =
-                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                    (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
             if (Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel channel = new NotificationChannel(CHANNEL_TEST,
-                        context.getString(R.string.island_channel), NotificationManager.IMPORTANCE_LOW);
+                        app.getString(R.string.island_channel), NotificationManager.IMPORTANCE_LOW);
                 channel.setShowBadge(false);
                 channel.setSound(null, null);
+                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(channel);
             }
-            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(context, CHANNEL_TEST)
-                    : new Notification.Builder(context);
-            builder.setSmallIcon(R.drawable.ic_record)
-                    .setContentTitle(context.getString(R.string.island_test_title))
-                    .setContentText(context.getString(R.string.island_test_text))
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    .setShowWhen(false)
-                    .setCategory(Notification.CATEGORY_STATUS)
-                    .setPriority(Notification.PRIORITY_LOW);
-            Notification notification = builder.build();
+            testHandler.removeCallbacks(testTicker);
+            testHandler.removeCallbacks(testTimeout);
+            testContext = app;
+            testRunning = true;
+            testPaused = false;
+            testElapsedMs = 0L;
+            testResumedAt = SystemClock.elapsedRealtime();
             // The test shows at once, even in "only when pulled down" mode.
-            apply(context, notification,
-                    context.getString(R.string.island_test_title), "00:10",
-                    System.currentTimeMillis(), false, true);
-            nm.notify(TEST_ID, notification);
+            postTest();
+            testHandler.postDelayed(testTicker, 1_000L);
+            testHandler.postDelayed(testTimeout, TEST_DURATION_MS);
         } catch (Throwable e) {
             Log.w(TAG, "test island failed", e);
         }
     }
 
-    public static void hideTest(Context context) {
+    private static int flags() {
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return flags;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Notification.Action testAction(Context context, int iconRes,
+                                                   String title, PendingIntent intent) {
+        if (Build.VERSION.SDK_INT >= 23) {
+            return new Notification.Action.Builder(
+                    Icon.createWithResource(context, iconRes), title, intent).build();
+        }
+        return new Notification.Action.Builder(iconRes, title, intent).build();
+    }
+
+    private static void postTest() {
+        Context context = testContext;
+        if (context == null || !testRunning) return;
         try {
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(context, CHANNEL_TEST)
+                    : new Notification.Builder(context);
+
+            Intent open = new Intent(context, MainActivity.class);
+            PendingIntent contentIntent = PendingIntent.getActivity(
+                    context, 10, open, flags());
+            PendingIntent pauseIntent = PendingIntent.getBroadcast(context, 11,
+                    new Intent(context, TestReceiver.class).setAction(ACTION_TEST_PAUSE),
+                    flags());
+            PendingIntent stopIntent = PendingIntent.getBroadcast(context, 12,
+                    new Intent(context, TestReceiver.class).setAction(ACTION_TEST_STOP),
+                    flags());
+
+            builder.setSmallIcon(R.drawable.ic_record)
+                    .setContentTitle(context.getString(testPaused
+                            ? R.string.island_paused : R.string.island_recording))
+                    .setContentText(context.getString(R.string.island_test_text))
+                    .setContentIntent(contentIntent)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(false)
+                    .setCategory(Notification.CATEGORY_STATUS)
+                    .setPriority(Notification.PRIORITY_LOW)
+                    .addAction(testAction(context,
+                            testPaused ? R.drawable.ic_play : R.drawable.ic_pause,
+                            context.getString(testPaused
+                                    ? R.string.action_resume : R.string.action_pause),
+                            pauseIntent))
+                    .addAction(testAction(context, R.drawable.ic_stop,
+                            context.getString(R.string.notification_stop), stopIntent));
+
+            Notification notification = builder.build();
+            long elapsed = testElapsed();
+            apply(context, notification,
+                    context.getString(testPaused
+                            ? R.string.island_paused : R.string.island_recording),
+                    formatElapsed(elapsed), System.currentTimeMillis() - elapsed,
+                    testPaused, true);
             NotificationManager nm =
                     (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.notify(TEST_ID, notification);
+        } catch (Throwable e) {
+            Log.w(TAG, "test island update failed", e);
+        }
+    }
+
+    public static void hideTest(Context context) {
+        testRunning = false;
+        testPaused = false;
+        testContext = null;
+        testHandler.removeCallbacks(testTicker);
+        testHandler.removeCallbacks(testTimeout);
+        if (context == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) context
+                    .getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
             nm.cancel(TEST_ID);
         } catch (Throwable ignored) { }
+    }
+
+    /** Pause/resume and stop taps on the test entry. */
+    public static final class TestReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String action = intent.getAction();
+            if (ACTION_TEST_STOP.equals(action)) {
+                hideTest(context);
+                return;
+            }
+            if (ACTION_TEST_PAUSE.equals(action) && testRunning) {
+                if (testPaused) {
+                    testPaused = false;
+                    testResumedAt = SystemClock.elapsedRealtime();
+                } else {
+                    testElapsedMs = testElapsed();
+                    testPaused = true;
+                }
+                postTest();
+            }
+        }
     }
 }

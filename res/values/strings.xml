@@ -362,6 +362,9 @@
     <string name="island_channel">Super Island test</string>
     <string name="island_test_title">Island test</string>
     <string name="island_test_text">If the island shows this, Super Island works</string>
+    <string name="island_test_toast">Showing the test island for 30 seconds</string>
+    <string name="row_island_test_value">30s preview</string>
+    <string name="row_island_test">Test island</string>
     <string name="island_recording">Recording</string>
     <string name="island_paused">Paused</string>
 
