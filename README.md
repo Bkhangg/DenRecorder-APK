@@ -2,10 +2,10 @@
   <img src="docs/icon.png" width="96" alt="DenRecorder icon" />
 </p>
 
-<h1 align="center">DenRecorder</h1>
+<h1 align="center">DenRecorder — Android Screen Recorder</h1>
 
-<p align="center"><strong>A small, fast screen recorder for Android — native MediaCodec recording, no ads, no tracking.</strong><br />
-<strong>Máy quay màn hình nhỏ gọn cho Android — quay bằng MediaCodec gốc, không quảng cáo, không theo dõi.</strong></p>
+<p align="center"><strong>DenRecorder is a free, lightweight Android screen recorder APK — record the screen with internal audio or microphone, H.264/H.265 up to 120 fps, no root, no ads, no tracking.</strong><br />
+<strong>DenRecorder là ứng dụng quay màn hình Android miễn phí, nhỏ gọn — quay màn hình kèm âm thanh máy hoặc micrô, H.264/H.265 tới 120 fps, không cần root, không quảng cáo, không theo dõi.</strong></p>
 
 <p align="center">
   <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/latest"><img src="https://img.shields.io/github/v/release/Bkhangg/DenRecorder-APK?style=for-the-badge&label=Latest%20release&color=18181b" alt="Latest release" /></a>
@@ -36,7 +36,7 @@
 
 ## English
 
-DenRecorder records the whole screen (and the device audio, the microphone, both together or nothing) straight from Android's own encoders. It is written in plain Java against the Android framework, so the APK stays small (about 604 KB, including the Shizuku client behind the beta island feature).
+DenRecorder is a lightweight, free Android screen recorder and screen capture APK for Android 5.1 (API 22) through Android 16 (API 36). It records the whole screen or a selected area with the device audio, the microphone, both mixed together or no sound, straight from Android's own hardware MediaCodec encoders. It is written in plain Java against the Android framework, so the APK stays small (about 604 KB, including the Shizuku client behind the beta Xiaomi Super Island feature). No root, no ads and no tracking.
 
 ### What's new in 1.11.0
 
@@ -226,6 +226,10 @@ export ANDROID_HOME=$HOME/android-sdk
 - Yêu cầu: Android 5.1 trở lên (minSdk 22), targetSdk 36
 - Chứng thư ký: `CN=DenRecorder` (SHA-256 `20b88eccf79fa7c3ab71a6a5b0005ef53a196d5a12598619e04e1073793332fd`, chữ ký v1 + v2 + v3)
 - Giấy phép: MIT
+
+### Từ khoá / Keywords
+
+Android screen recorder · screen recorder APK · record screen with audio · full screen recorder · area screen recorder · no root screen recorder · H.264 recorder · H.265 HEVC screen recorder · 120 fps screen recorder · Xiaomi Super Island screen recorder · HyperOS screen recorder · lightweight screen recorder · free screen recorder no ads · open source Android screen recorder · quay màn hình Android · ứng dụng quay màn hình · tải APK quay màn hình · quay màn hình có tiếng · quay màn hình không cần root · quay màn hình Xiaomi · DenRecorder
 
 ### Giấy phép
 
