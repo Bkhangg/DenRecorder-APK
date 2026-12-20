@@ -124,7 +124,6 @@ public class MainActivity extends Activity {
     private int insetBottom;
     private TextView screenTitle;
     private ImageView backButton;
-    private ImageView settingsButton;
     private ScrollView homeScroll;
     private ScrollView settingsScroll;
     private ScrollView recordingsScroll;
@@ -137,11 +136,13 @@ public class MainActivity extends Activity {
     private LinearLayout recordingsPageList;
     private boolean settingsRevealed;
     private boolean recordingsRevealed;
+    /** The separate permissions section: collapsed by default when the app opens. */
+    private LinearLayout permissionsCard;
+    private LinearLayout permissionsBody;
+    private ImageView permissionsArrow;
+    private boolean permissionsExpanded;
     /** Settings hint shown for each option row: tapping the row folds it in or out. */
     private final java.util.Map<View, Runnable> hintToggles =
-            new java.util.WeakHashMap<>();
-    /** Rows whose background is currently highlighted as granted. */
-    private final java.util.Map<View, Boolean> rowHighlights =
             new java.util.WeakHashMap<>();
 
     private TextView heroTitle;
@@ -170,7 +171,6 @@ public class MainActivity extends Activity {
     private TextView micPermissionValueView;
     private TextView notificationsPermissionValueView;
     private TextView overlayPermissionValueView;
-    private TextView writeSettingsPermissionValueView;
     private ShadcnSwitch islandSwitch;
     private TextView islandModeValueView;
     private TextView shizukuValueView;
@@ -606,10 +606,6 @@ public class MainActivity extends Activity {
         titleParams.setMargins(dp(8), 0, 0, 0);
         topBar.addView(screenTitle, titleParams);
 
-        settingsButton = iconButton(R.drawable.ic_settings, MUTED);
-        settingsButton.setOnClickListener(v -> showScreen(1));
-        topBar.addView(settingsButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
-
         // Screens
         contentArea = new FrameLayout(this);
         column.addView(contentArea, new LinearLayout.LayoutParams(MATCH, 0, 1f));
@@ -980,27 +976,53 @@ public class MainActivity extends Activity {
                 "", true, this::chooseScreenOff);
         divider(generalCard);
         addHint(generalCard, R.string.hint_screen_off);
-        divider(generalCard);
-        batteryValueView = addRow(generalCard, R.drawable.ic_battery, R.string.row_battery,
-                "", true, this::requestBatteryExemption);
-        divider(generalCard);
-        tileValueView = addRow(generalCard, R.drawable.ic_tile, R.string.row_tile,
-                "", true, this::requestTile);
-        divider(generalCard);
-        micPermissionValueView = addRow(generalCard, R.drawable.ic_mic,
-                R.string.row_mic_permission, "", true, this::requestMicPermissionRow);
-        divider(generalCard);
-        notificationsPermissionValueView = addRow(generalCard, R.drawable.ic_info,
-                R.string.row_notification_permission, "", true,
-                this::requestNotificationPermissionRow);
-        divider(generalCard);
-        overlayPermissionValueView = addRow(generalCard, R.drawable.ic_pen,
-                R.string.row_overlay_permission, "", true,
-                this::requestOverlayPermissionFromRow);
-        divider(generalCard);
-        writeSettingsPermissionValueView = addRow(generalCard, R.drawable.ic_screen,
-                R.string.row_write_settings_permission, "", true,
-                this::requestWriteSettingsFromRow);
+
+        // Permissions live in a separate card, folded away until tapped so
+        // the everyday settings stay short.
+        permissionsCard = card();
+        LinearLayout permissionHeader = new LinearLayout(this);
+        permissionHeader.setOrientation(LinearLayout.HORIZONTAL);
+        permissionHeader.setGravity(Gravity.CENTER_VERTICAL);
+        permissionHeader.setPadding(0, dp(14), 0, dp(14));
+        permissionHeader.setClickable(true);
+        permissionHeader.setFocusable(true);
+        ImageView permissionIcon = new ImageView(this);
+        permissionIcon.setImageResource(R.drawable.ic_check);
+        permissionIcon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams permissionIconParams =
+                new LinearLayout.LayoutParams(dp(18), dp(18));
+        permissionIconParams.setMargins(0, 0, dp(12), 0);
+        permissionHeader.addView(permissionIcon, permissionIconParams);
+        TextView permissionTitle = label(getString(R.string.section_permissions), 14, TEXT, true);
+        permissionHeader.addView(permissionTitle, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        permissionsArrow = new ImageView(this);
+        permissionsArrow.setImageResource(R.drawable.ic_collapse);
+        permissionsArrow.setColorFilter(FAINT);
+        permissionHeader.addView(permissionsArrow,
+                new LinearLayout.LayoutParams(dp(18), dp(18)));
+        permissionHeader.setOnClickListener(v -> togglePermissions());
+        permissionsCard.addView(permissionHeader, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        permissionsBody = new LinearLayout(this);
+        permissionsBody.setOrientation(LinearLayout.VERTICAL);
+        permissionsBody.setVisibility(View.GONE);
+        permissionsCard.addView(permissionsBody, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        batteryValueView = addPermissionRow(permissionsBody, R.drawable.ic_battery,
+                R.string.row_battery, this::requestBatteryExemption);
+        divider(permissionsBody);
+        tileValueView = addPermissionRow(permissionsBody, R.drawable.ic_tile,
+                R.string.row_tile, this::requestTile);
+        divider(permissionsBody);
+        micPermissionValueView = addPermissionRow(permissionsBody, R.drawable.ic_mic,
+                R.string.row_mic_permission, this::requestMicPermissionRow);
+        divider(permissionsBody);
+        notificationsPermissionValueView = addPermissionRow(permissionsBody, R.drawable.ic_info,
+                R.string.row_notification_permission, this::requestNotificationPermissionRow);
+        divider(permissionsBody);
+        overlayPermissionValueView = addPermissionRow(permissionsBody, R.drawable.ic_pen,
+                R.string.row_overlay_permission, this::requestOverlayPermissionFromRow);
+        list.addView(permissionsCard, lp(MATCH, WRAP, 0, 10, 0, 0));
 
         // Capture: picture shape first, then sound-related timing, codec and
         // the on/off game-priority switch last.
@@ -1137,6 +1159,9 @@ public class MainActivity extends Activity {
                 tab.setTextColor(on ? TEXT : FAINT);
             }
         }
+        if (permissionsCard != null) {
+            permissionsCard.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        }
         if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
         // Keep the picked tab in sight: the row is wider than the screen when
         // there are many parts.
@@ -1154,6 +1179,26 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+    }
+
+    /** Expands or folds the separate permissions card. */
+    private void togglePermissions() {
+        if (permissionsBody == null) return;
+        permissionsExpanded = !permissionsExpanded;
+        try {
+            android.transition.AutoTransition transition =
+                    new android.transition.AutoTransition();
+            transition.setDuration(180);
+            android.transition.TransitionManager.beginDelayedTransition(
+                    permissionsCard, transition);
+        } catch (Exception ignored) { }
+        permissionsBody.setVisibility(permissionsExpanded ? View.VISIBLE : View.GONE);
+        if (permissionsArrow != null) {
+            permissionsArrow.animate()
+                    .rotation(permissionsExpanded ? 180f : 0f)
+                    .setDuration(180)
+                    .start();
         }
     }
 
@@ -2375,7 +2420,6 @@ public class MainActivity extends Activity {
                 : index == 1 ? R.string.settings_title : R.string.nav_recordings;
         screenTitle.setText(title);
         backButton.setVisibility(index == 0 ? View.GONE : View.VISIBLE);
-        settingsButton.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         styleNavItem(navRecord, navRecordIcon, navRecordLabel, index == 0);
         styleNavItem(navRecordings, navRecordingsIcon, navRecordingsLabel, index == 2);
         styleNavItem(navSettings, navSettingsIcon, navSettingsLabel, index == 1);
@@ -2670,6 +2714,64 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    /** A permission row with a small status badge on the right when granted. */
+    private TextView addPermissionRow(LinearLayout parent, int iconRes, int nameRes,
+                                      Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        iconParams.setMargins(0, 0, dp(12), 0);
+        row.addView(icon, iconParams);
+
+        TextView nameView = label(getString(nameRes), 14, TEXT, false);
+        row.addView(nameView, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        final TextView statusView = label("", 13, MUTED, false);
+        statusView.setGravity(Gravity.END);
+        statusView.setMaxLines(2);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        statusParams.setMargins(dp(10), 0, 0, 0);
+        row.addView(statusView, statusParams);
+
+        if (onClick != null) {
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> onClick.run());
+        }
+        parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        return statusView;
+    }
+
+    /** Granted permissions show a small gray badge; otherwise a quiet status. */
+    private void setPermissionValue(TextView view, boolean granted,
+                                    int grantedRes, int notGrantedRes) {
+        if (view == null) return;
+        view.setText(granted ? grantedRes : notGrantedRes);
+        if (granted) {
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11));
+            view.setTextColor(MUTED);
+            view.setBackground(round(NAV_ACTIVE, 6, 0));
+            int padH = dp(8);
+            int padV = dp(3);
+            if (view.getPaddingLeft() != padH || view.getPaddingTop() != padV) {
+                view.setPadding(padH, padV, padH, padV);
+            }
+        } else {
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13));
+            view.setTextColor(MUTED);
+            view.setBackground(null);
+            if (view.getPaddingLeft() != 0 || view.getPaddingTop() != 0) {
+                view.setPadding(0, 0, 0, 0);
+            }
+        }
+    }
+
     private TextView addRow(LinearLayout parent, int iconRes, int nameRes, String value,
                             boolean chevron, Runnable onClick) {
         LinearLayout row = new LinearLayout(this);
@@ -2780,6 +2882,7 @@ public class MainActivity extends Activity {
         view.setPadding(dp(4), dp(10), dp(4), dp(12));
         view.setClickable(true);
         view.setFocusable(true);
+        view.setVisibility(View.GONE);
         parent.addView(view, lp(MATCH, WRAP, 0, 0, 0, 0));
 
         LinearLayout owner = null;
@@ -2790,7 +2893,7 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        final boolean[] expanded = {view.getVisibility() == View.VISIBLE};
+        final boolean[] expanded = {false};
         final Runnable toggle = () -> {
             expanded[0] = !expanded[0];
             try {
@@ -3116,10 +3219,8 @@ public class MainActivity extends Activity {
         if (prefs.getBoolean("tileAdded", false) != added) {
             prefs.edit().putBoolean("tileAdded", added).apply();
         }
-        setValue(tileValueView, getString(added
-                ? R.string.value_tile_added
-                : R.string.value_tile_missing));
-        setRowHighlight(tileValueView, added);
+        setPermissionValue(tileValueView, added,
+                R.string.value_tile_added, R.string.value_tile_missing);
     }
 
     // ---------- Permissions ----------
@@ -3140,27 +3241,12 @@ public class MainActivity extends Activity {
         boolean mic = hasPermission(Manifest.permission.RECORD_AUDIO);
         boolean notify = notificationsEnabled();
         boolean overlay = DrawOverlayService.canDraw(this);
-        boolean write = RotationLock.canWrite(this);
-        if (micPermissionValueView != null) {
-            setValue(micPermissionValueView, getString(mic
-                    ? R.string.permission_granted : R.string.permission_not_granted));
-            setRowHighlight(micPermissionValueView, mic);
-        }
-        if (notificationsPermissionValueView != null) {
-            setValue(notificationsPermissionValueView, getString(notify
-                    ? R.string.permission_granted : R.string.permission_not_granted));
-            setRowHighlight(notificationsPermissionValueView, notify);
-        }
-        if (overlayPermissionValueView != null) {
-            setValue(overlayPermissionValueView, getString(overlay
-                    ? R.string.permission_granted : R.string.permission_not_granted));
-            setRowHighlight(overlayPermissionValueView, overlay);
-        }
-        if (writeSettingsPermissionValueView != null) {
-            setValue(writeSettingsPermissionValueView, getString(write
-                    ? R.string.permission_granted : R.string.permission_not_granted));
-            setRowHighlight(writeSettingsPermissionValueView, write);
-        }
+        setPermissionValue(micPermissionValueView, mic,
+                R.string.permission_granted, R.string.permission_not_granted);
+        setPermissionValue(notificationsPermissionValueView, notify,
+                R.string.permission_granted, R.string.permission_not_granted);
+        setPermissionValue(overlayPermissionValueView, overlay,
+                R.string.permission_granted, R.string.permission_not_granted);
     }
 
     /** Refreshes every permission row and highlight, granted ones stand out. */
@@ -3242,42 +3328,6 @@ public class MainActivity extends Activity {
         requestOverlayPermission(REQ_OVERLAY);
     }
 
-    private void requestWriteSettingsFromRow() {
-        if (RotationLock.canWrite(this)) {
-            feedback(R.string.status_permission_already, MUTED);
-            return;
-        }
-        requestRotationPermission();
-    }
-
-    /** Green overlay and green value for a row whose permission is granted. */
-    private void setRowHighlight(TextView valueView, boolean on) {
-        if (valueView == null) return;
-        android.view.ViewParent parent = valueView.getParent();
-        if (!(parent instanceof ViewGroup)) return;
-        ViewGroup row = (ViewGroup) parent;
-        Boolean was = rowHighlights.get(row);
-        if (was != null && was == on) return;
-        rowHighlights.put(row, on);
-        if (on) {
-            row.setBackground(round(lightTheme ? 0x1F16A34A : 0x2922C55E, 10, 0));
-            int padH = dp(8);
-            int padV = dp(12);
-            row.setPadding(padH, padV, padH, padV);
-            valueView.setTextColor(GREEN);
-            if (row.getChildCount() > 0 && row.getChildAt(0) instanceof ImageView) {
-                ((ImageView) row.getChildAt(0)).setColorFilter(GREEN);
-            }
-        } else {
-            row.setBackground(null);
-            row.setPadding(0, dp(14), 0, dp(14));
-            valueView.setTextColor(MUTED);
-            if (row.getChildCount() > 0 && row.getChildAt(0) instanceof ImageView) {
-                ((ImageView) row.getChildAt(0)).setColorFilter(MUTED);
-            }
-        }
-    }
-
     // ---------- Shizuku status ----------
 
     /** Says whether Shizuku is there, running and allowed, and fixes it. */
@@ -3289,7 +3339,6 @@ public class MainActivity extends Activity {
         else if (!ShizukuBridge.allowed()) res = R.string.shizuku_no_permission;
         else res = R.string.shizuku_connected;
         setValue(shizukuValueView, getString(res));
-        setRowHighlight(shizukuValueView, ShizukuBridge.allowed());
     }
 
     private void openShizukuStatus() {
@@ -3866,8 +3915,7 @@ public class MainActivity extends Activity {
     private void updateBatteryValue() {
         if (batteryValueView == null) return;
         boolean on = batteryUnrestricted();
-        setValue(batteryValueView, getString(on ? R.string.battery_on : R.string.battery_off));
-        setRowHighlight(batteryValueView, on);
+        setPermissionValue(batteryValueView, on, R.string.battery_on, R.string.battery_off);
     }
 
     private void requestBatteryExemption() {
@@ -3975,10 +4023,7 @@ public class MainActivity extends Activity {
 
     private void updateRegionValue() {
         if (regionValueView == null) return;
-        boolean active = !perfMode && prefs.getBoolean("regionOn", false);
-        boolean granted = active && DrawOverlayService.canDraw(this);
-        setRowHighlight(regionValueView, granted);
-        if (!active) {
+        if (perfMode || !prefs.getBoolean("regionOn", false)) {
             setValue(regionValueView, getString(R.string.value_region_full));
             return;
         }
@@ -4197,7 +4242,6 @@ public class MainActivity extends Activity {
                 : "landscape".equals(orientation) ? R.string.orientation_landscape
                 : R.string.orientation_auto;
         setValue(orientationValueView, getString(res));
-        setRowHighlight(orientationValueView, RotationLock.canWrite(this));
     }
 
     // ---------- Drawing on screen ----------
@@ -4770,7 +4814,6 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_WRITE_SETTINGS) {
             updateOrientationValue();
-            refreshPermissionViews();
             status(RotationLock.canWrite(this)
                     ? R.string.orientation_permission_on
                     : R.string.orientation_permission_off, MUTED);

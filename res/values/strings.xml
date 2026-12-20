@@ -410,6 +410,7 @@
     <string name="countdown_title">Recording in</string>
     <string name="countdown_toast">Recording starts in %1$d…</string>
     <!-- Interface scale and permission rows -->
+    <string name="section_permissions">Permissions</string>
     <string name="row_ui_scale">Interface size</string>
     <string name="title_ui_scale">Interface size</string>
     <string name="value_ui_scale">%1$d%%</string>
@@ -417,7 +418,6 @@
     <string name="row_mic_permission">Microphone permission</string>
     <string name="row_notification_permission">Notification permission</string>
     <string name="row_overlay_permission">Display over other apps</string>
-    <string name="row_write_settings_permission">Modify system settings</string>
     <string name="permission_granted">Granted ✓</string>
     <string name="permission_not_granted">Not granted</string>
     <string name="status_permission_already">This permission is already granted</string>

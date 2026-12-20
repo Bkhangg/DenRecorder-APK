@@ -410,6 +410,7 @@
     <string name="countdown_title">Bắt đầu quay sau</string>
     <string name="countdown_toast">Bắt đầu quay sau %1$d…</string>
     <!-- Cỡ giao diện và các hàng quyền -->
+    <string name="section_permissions">Quyền</string>
     <string name="row_ui_scale">Cỡ giao diện</string>
     <string name="title_ui_scale">Cỡ giao diện</string>
     <string name="value_ui_scale">%1$d%%</string>
@@ -417,7 +418,6 @@
     <string name="row_mic_permission">Quyền micrô</string>
     <string name="row_notification_permission">Quyền thông báo</string>
     <string name="row_overlay_permission">Hiển thị trên ứng dụng khác</string>
-    <string name="row_write_settings_permission">Sửa cài đặt hệ thống</string>
     <string name="permission_granted">Đã cấp ✓</string>
     <string name="permission_not_granted">Chưa cấp</string>
     <string name="status_permission_already">Quyền này đã được cấp</string>
