@@ -6,6 +6,9 @@
     <string name="nav_recordings">Recordings</string>
     <string name="nav_settings">Settings</string>
     <string name="settings_title">Settings</string>
+    <string name="quick_slide_hint">Slide right to record</string>
+    <string name="quick_slide_armed">Release to record now</string>
+    <string name="quick_slide_short">Slide further right to record</string>
 
     <string name="section_capture">CAPTURE QUALITY</string>
     <string name="section_audio">AUDIO</string>
@@ -80,7 +83,7 @@
     <string name="row_storage">Save to</string>
     <string name="row_version">Version</string>
     <string name="row_updates">Updates</string>
-    <string name="hint_updates">DenRecorder asks GitHub for the newest release when it opens. An update is downloaded and installed right here; Android shows its own install prompt once.</string>
+    <string name="hint_updates">DenRecorder checks GitHub for the newest release automatically when it opens and while it is in use. An update is downloaded and installed right here; Android shows its own install prompt once.</string>
     <string name="updates_checking">Checking…</string>
     <string name="updates_up_to_date">Up to date</string>
     <string name="updates_available">%1$s available</string>
@@ -103,6 +106,7 @@
     <string name="update_permission_body">Android only lets an app install an update when \u201cInstall unknown apps\u201d is allowed for it. Turn that on for DenRecorder and come back: the update carries on by itself.</string>
     <string name="update_permission_open">Open the setting</string>
     <string name="update_permission_later">Not now</string>
+    <string name="update_permission_no_settings">This phone has no \u201cInstall unknown apps\u201d screen; allow it in Android settings for DenRecorder.</string>
     <string name="action_ok">OK</string>
 
     <string name="row_orientation">Screen orientation</string>
@@ -184,6 +188,15 @@
     <string name="overlay_hide">Hide drawing tools</string>
     <string name="overlay_stop_draw">Stop drawing</string>
     <string name="overlay_color">Drawing colour</string>
+    <string name="overlay_show_colors">Show colours</string>
+    <string name="overlay_hide_colors">Hide colours</string>
+    <string name="overlay_more">More tools</string>
+    <string name="overlay_custom_color">Custom colour</string>
+    <string name="overlay_color_title">Pick a colour</string>
+    <string name="overlay_stroke_thin">Thin stroke</string>
+    <string name="overlay_stroke_medium">Medium stroke</string>
+    <string name="overlay_stroke_thick">Thick stroke</string>
+    <string name="overlay_done">Done</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
     <string name="notification_paused">Paused</string>
@@ -315,7 +328,8 @@
     <string name="trim_title">Trim this recording</string>
     <string name="trim_from">Start: %1$s</string>
     <string name="trim_to">End: %1$s</string>
-    <string name="trim_hint">Drag the two handles to choose the piece to keep; tap the strip to look at a frame and press play to check the cut. The original stays as it is. A cut starts on the nearest key frame, so it can be up to a second longer.</string>
+    <string name="trim_hint">Drag the two handles to choose the piece to keep; tap the strip to look at a frame and press play to check the cut. Pinch or double-tap the preview, or tap the zoom chip, to zoom in and drag to look around. The original stays as it is. A cut starts on the nearest key frame, so it can be up to a second longer.</string>
+    <string name="trim_zoom">Zoom preview</string>
     <string name="trim_save">Save the cut</string>
     <string name="trim_working">Trimming…</string>
     <string name="trim_done">Saved %1$s</string>

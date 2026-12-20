@@ -40,6 +40,9 @@ public class RecorderService extends Service {
 
     public static final String ACTION_START = "com.bkggds.denrecorder.action.START";
     public static final String ACTION_STOP = "com.bkggds.denrecorder.action.STOP";
+    /** Quick record from the bottom bar skips the pre-recording countdown. */
+    public static final String EXTRA_SKIP_COUNTDOWN =
+            "com.bkggds.denrecorder.extra.SKIP_COUNTDOWN";
     public static final String ACTION_PAUSE = "com.bkggds.denrecorder.action.PAUSE";
     public static final String ACTION_RESUME = "com.bkggds.denrecorder.action.RESUME";
 
@@ -270,7 +273,9 @@ public class RecorderService extends Service {
                 startCapture(resultCode, data, audio, prefs, orientation, rotationLocked);
             }
         };
-        final int countdownSec = Math.max(0, Math.min(30, prefs.getInt("countdownSec", 3)));
+        final boolean skipCountdown = intent.getBooleanExtra(EXTRA_SKIP_COUNTDOWN, false);
+        final int countdownSec = skipCountdown ? 0
+                : Math.max(0, Math.min(30, prefs.getInt("countdownSec", 3)));
         // Reserve the session at once when a countdown is coming, so Stop
         // during the rotation settle cancels it cleanly too.
         if (countdownSec > 0) countdownActive = true;

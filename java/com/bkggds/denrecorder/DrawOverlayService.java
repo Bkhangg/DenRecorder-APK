@@ -5,10 +5,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ComposeShader;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
@@ -21,8 +25,11 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +52,7 @@ public class DrawOverlayService extends Service {
     public static final int[] BUBBLE_DP = {44, 58, 74, 92};
     public static final int[] TOOL_DP = {42, 50, 60, 72};
 
-    /** The ink colors the drawing tools can use, in the settings' order. */
+    /** The ink colors the settings can offer, in the palette's order. */
     public static final int[] PALETTE = {
             Color.parseColor("#F43F5E"),   // rose
             Color.parseColor("#EF4444"),   // red
@@ -62,11 +69,47 @@ public class DrawOverlayService extends Service {
     };
 
     public static final int DEFAULT_INK = PALETTE[0];
-    private static final int INK = DEFAULT_INK;
-    private static final int PANEL = Color.parseColor("#EE111113");
-    private static final int BORDER = Color.parseColor("#3F3F46");
+
+    /** The compact row of dots in the drawing tray, in the design's order. */
+    private static final int[] TRAY = {
+            Color.parseColor("#F43F5E"),   // red
+            Color.parseColor("#F97316"),   // orange
+            Color.parseColor("#FBBF24"),   // yellow
+            Color.parseColor("#22C55E"),   // green
+            Color.parseColor("#14B8A6"),   // teal
+            Color.parseColor("#3B82F6"),   // blue
+            Color.parseColor("#A855F7"),   // purple
+            Color.parseColor("#EC4899"),   // pink
+            Color.parseColor("#FFFFFF"),   // white
+            Color.parseColor("#111111")    // black
+    };
+    private static final int[] TRAY_NAMES = {
+            R.string.draw_color_red, R.string.draw_color_orange,
+            R.string.draw_color_amber, R.string.draw_color_green,
+            R.string.draw_color_teal, R.string.draw_color_blue,
+            R.string.draw_color_purple, R.string.draw_color_pink,
+            R.string.draw_color_white, R.string.draw_color_black
+    };
+
+    /** Three stroke weights: thin, medium and thick. */
+    private static final float[] STROKE_DP = {2.5f, 5f, 8f};
+    private static final int[] STROKE_NAMES = {
+            R.string.overlay_stroke_thin,
+            R.string.overlay_stroke_medium,
+            R.string.overlay_stroke_thick
+    };
+
+    private static final int PANEL = Color.parseColor("#F21C1D20");
+    private static final int BORDER = Color.parseColor("#33FFFFFF");
+    private static final int DIVIDER = Color.parseColor("#3F3F46");
     private static final int TEXT = Color.parseColor("#FAFAFA");
+    private static final int MUTED = Color.parseColor("#A1A1AA");
     private static final int ACTIVE = Color.parseColor("#F43F5E");
+    private static final int STOP_RED = Color.parseColor("#EF4444");
+    private static final int CHIP = Color.parseColor("#2E2F34");
+
+    private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
 
     private static volatile DrawOverlayService instance;
 
@@ -161,17 +204,6 @@ public class DrawOverlayService extends Service {
         });
     }
 
-    /** Colours of the quick palette, named by the strings in the same order. */
-    private static final int[] PALETTE_NAMES = {
-            R.string.draw_color_rose, R.string.draw_color_red,
-            R.string.draw_color_orange, R.string.draw_color_amber,
-            R.string.draw_color_green, R.string.draw_color_teal,
-            R.string.draw_color_sky, R.string.draw_color_blue,
-            R.string.draw_color_purple, R.string.draw_color_pink,
-            R.string.draw_color_white, R.string.draw_color_black
-    };
-    private static final int SWATCH_COLUMNS = 6;
-
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private DrawLayer layer;
@@ -179,12 +211,31 @@ public class DrawOverlayService extends Service {
     private ImageView bubble;
     private LinearLayout panel;
     private LinearLayout toolbar;
-    private LinearLayout palettePanel;
+    private FrameLayout penHolder;
+    private ImageView penIcon;
+    private View penBadge;
+    private ImageView shapeButton;
     private ImageView pauseButton;
-    private final List<ImageView> swatches = new ArrayList<>();
+    private ImageView overflowButton;
+    private LinearLayout paletteToggle;
+    private LinearLayout palettePanel;
+    private ImageView paletteChevron;
+    private LinearLayout overflowPanel;
+    private LinearLayout pickerPanel;
+    private HsvPickerView picker;
+    private View pickerPreview;
+    private boolean paletteExpanded;
+    private boolean menuOpen;
+    private boolean pickerOpen;
+    private int strokeIndex = 1;
+    private final List<Swatch> swatches = new ArrayList<>();
+    private final List<View> strokeDots = new ArrayList<>();
+    private final List<View> strokeRings = new ArrayList<>();
     private WindowManager.LayoutParams layerParams;
     private WindowManager.LayoutParams bubbleParams;
     private WindowManager.LayoutParams panelParams;
+    private WindowManager.LayoutParams menuParams;
+    private WindowManager.LayoutParams pickerParams;
     private boolean panelOpen;
     private int bubbleX;
     private int bubbleY;
@@ -247,9 +298,12 @@ public class DrawOverlayService extends Service {
         // recording runs. Fading is the option for a whole-screen video.
         autoHide = getSharedPreferences("settings", MODE_PRIVATE)
                 .getBoolean("drawAutoHide", false);
+        strokeIndex = Math.max(0, Math.min(STROKE_DP.length - 1,
+                getSharedPreferences("settings", MODE_PRIVATE).getInt("drawStroke", 1)));
 
         layer = new DrawLayer(this);
         layer.setInk(inkColor(this));
+        layer.setStrokeDp(STROKE_DP[strokeIndex]);
         layerParams = overlayParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT);
@@ -305,12 +359,26 @@ public class DrawOverlayService extends Service {
         // Picking a colour or a tool then touching the screen itself should hide
         // the bar and draw right away, without a second tap.
         layer.setOnTouchListener(new View.OnTouchListener() {
+            private boolean swallow;
+
             @Override
             public boolean onTouch(View view, MotionEvent event) {
-                if (panelOpen && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    closePanel();
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    swallow = false;
+                    if (pickerOpen) {
+                        closePicker();
+                        swallow = true;
+                        return true;
+                    }
+                    if (menuOpen) {
+                        closeOverflow();
+                        swallow = true;
+                        return true;
+                    }
+                    if (panelOpen) closePanel();
                 }
-                return false;
+                return swallow;
             }
         });
 
@@ -379,26 +447,50 @@ public class DrawOverlayService extends Service {
         bubble.setBackground(circle(PANEL, size / 2, drawing ? ACTIVE : BORDER));
     }
 
+    /**
+     * The charcoal glass pill: pen (with the current ink as a badge), the shape
+     * tool, pause, the red stop square, clear, overflow and close. The colour
+     * tray hangs under it on the chevron, so the bar stays one compact row.
+     */
     private LinearLayout buildPanel() {
-        int button = TOOL_DP[sizeIndex(this)];
+        int button = toolButtonDp();
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackground(round(PANEL, 18, BORDER));
-        container.setPadding(dp(5), dp(5), dp(5), dp(5));
+        container.setBackground(round(PANEL, 24, BORDER));
+        container.setPadding(dp(4), dp(4), dp(4), dp(4));
+        container.setElevation(dp(10));
 
         toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         container.addView(toolbar);
 
-        toolbar.addView(toolButton(R.drawable.ic_pen, R.string.overlay_pen, button, v -> pickTool(DrawLayer.TOOL_PEN)));
-        toolbar.addView(toolButton(R.drawable.ic_rect, R.string.overlay_rect, button, v -> pickTool(DrawLayer.TOOL_RECT)));
-        toolbar.addView(toolButton(R.drawable.ic_circle, R.string.overlay_circle, button, v -> pickTool(DrawLayer.TOOL_CIRCLE)));
-        toolbar.addView(toolButton(R.drawable.ic_trash, R.string.overlay_clear, button, v -> {
-            layer.clear();
-            updateToolHighlight();
-            updateLayerTouchable();
-        }));
+        // Pen, with the picked colour as a small dot on its corner.
+        penHolder = new FrameLayout(this);
+        penHolder.setBackground(round(0x00000000, 15, 0));
+        penHolder.setClickable(true);
+        penHolder.setFocusable(true);
+        penHolder.setContentDescription(getString(R.string.overlay_pen));
+        penIcon = new ImageView(this);
+        penIcon.setImageResource(R.drawable.ic_pen);
+        penIcon.setColorFilter(TEXT);
+        int penPad = Math.round(button * 0.24f);
+        penIcon.setPadding(dp(penPad), dp(penPad), dp(penPad), dp(penPad));
+        penHolder.addView(penIcon, new FrameLayout.LayoutParams(MATCH, MATCH));
+        penBadge = new View(this);
+        FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
+                dp(12), dp(12), Gravity.END | Gravity.BOTTOM);
+        badgeParams.setMargins(0, 0, dp(4), dp(4));
+        penHolder.addView(penBadge, badgeParams);
+        penHolder.setOnClickListener(v -> pickTool(DrawLayer.TOOL_PEN));
+        toolbar.addView(penHolder, buttonParams(button));
+
+        // One shape slot that swaps between the rectangle and the circle.
+        shapeButton = toolButton(R.drawable.ic_rect, R.string.overlay_rect, button,
+                v -> cycleShape());
+        toolbar.addView(shapeButton);
+        toolbar.addView(divider());
+
         pauseButton = toolButton(R.drawable.ic_pause, R.string.action_pause, button, v -> {
             RecorderService.requestPause(this);
             handler.postDelayed(new Runnable() {
@@ -409,105 +501,304 @@ public class DrawOverlayService extends Service {
             }, 150);
         });
         toolbar.addView(pauseButton);
-        toolbar.addView(toolButton(R.drawable.ic_stop, R.string.overlay_stop, button, v -> {
+
+        // The red square is the stop/save action.
+        FrameLayout stopHolder = new FrameLayout(this);
+        stopHolder.setClickable(true);
+        stopHolder.setFocusable(true);
+        stopHolder.setContentDescription(getString(R.string.overlay_stop));
+        View square = new View(this);
+        square.setBackground(round(TEXT, 6, 0));
+        stopHolder.addView(square,
+                new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        stopHolder.setOnClickListener(v -> {
             RecorderService.requestStop(this);
             stopSelf();
-        }));
-        // The ✕ stops drawing for good: the tool goes off, the bar closes and
-        // taps reach the app under the overlay again. Tapping the screen beside
-        // the bar still just hides it and keeps the tool.
-        toolbar.addView(toolButton(R.drawable.ic_close, R.string.overlay_stop_draw, button, v -> stopDrawing()));
+        });
+        toolbar.addView(stopHolder, buttonParams(button));
 
-        // The ink colour is pickable at any time while recording: a row of
-        // colour dots sits under the tools and new shapes use the last pick.
+        toolbar.addView(toolButton(R.drawable.ic_trash, R.string.overlay_clear, button, v -> {
+            layer.clear();
+            updateToolHighlight();
+            updateLayerTouchable();
+        }));
+        toolbar.addView(divider());
+
+        overflowButton = toolButton(R.drawable.ic_more, R.string.overlay_more, button,
+                v -> toggleOverflow());
+        toolbar.addView(overflowButton);
+        toolbar.addView(toolButton(R.drawable.ic_close, R.string.overlay_stop_draw, button,
+                v -> stopDrawing()));
+
+        // The colour tray stays folded: one chevron under the bar opens it.
+        paletteToggle = new LinearLayout(this);
+        paletteToggle.setOrientation(LinearLayout.HORIZONTAL);
+        paletteToggle.setGravity(Gravity.CENTER);
+        paletteToggle.setClickable(true);
+        paletteToggle.setFocusable(true);
+        paletteToggle.setBackground(round(0x00000000, 10, 0));
+        paletteToggle.setContentDescription(getString(R.string.overlay_show_colors));
+        paletteToggle.setMinimumHeight(dp(44));
+        paletteToggle.setPadding(dp(2), dp(4), dp(2), dp(4));
+        paletteToggle.setOnClickListener(v -> setPaletteExpanded(!paletteExpanded));
+
+        // A visible chip with a big arrow, so the hit is easy to see and tap.
+        FrameLayout chevronChip = new FrameLayout(this);
+        chevronChip.setBackground(round(CHIP, 17, 0x38FFFFFF));
+        paletteChevron = new ImageView(this);
+        paletteChevron.setImageResource(R.drawable.ic_chevron_up);
+        paletteChevron.setColorFilter(TEXT);
+        chevronChip.addView(paletteChevron,
+                new FrameLayout.LayoutParams(dp(25), dp(25), Gravity.CENTER));
+        LinearLayout.LayoutParams chipParams =
+                new LinearLayout.LayoutParams(dp(64), dp(29));
+        paletteToggle.addView(chevronChip, chipParams);
+        container.addView(paletteToggle,
+                new LinearLayout.LayoutParams(MATCH, WRAP));
+
         palettePanel = buildPalette();
+        palettePanel.setVisibility(View.GONE);
         container.addView(palettePanel);
+        paletteChevron.setRotation(180f);
         updatePalette();
+        updateToolHighlight();
         return container;
     }
 
-    /** Two rows of colour dots, shown under the bar while recording. */
+    /** One row: ten dots, a rainbow picker, a divider and three stroke sizes. */
     private LinearLayout buildPalette() {
         LinearLayout palette = new LinearLayout(this);
         palette.setOrientation(LinearLayout.VERTICAL);
-        palette.setPadding(0, dp(4), 0, dp(2));
+        palette.setPadding(dp(2), 0, dp(2), dp(2));
 
-        LinearLayout row = null;
-        for (int i = 0; i < PALETTE.length; i++) {
-            if (i % SWATCH_COLUMNS == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER);
-                palette.addView(row);
-            }
-            ImageView swatch = swatch(PALETTE[i], PALETTE_NAMES[i]);
-            swatches.add(swatch);
-            LinearLayout.LayoutParams params =
-                    new LinearLayout.LayoutParams(swatchSizePx(), swatchSizePx());
-            params.setMargins(dp(1), dp(1), dp(1), dp(1));
-            row.addView(swatch, params);
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(2), dp(2), dp(2));
+
+        for (int i = 0; i < TRAY.length; i++) {
+            row.addView(swatchView(TRAY[i], TRAY_NAMES[i]));
         }
+        row.addView(rainbowView());
+        row.addView(paletteDivider());
+        for (int i = 0; i < STROKE_DP.length; i++) {
+            row.addView(strokeCell(i));
+        }
+
+        scroll.addView(row, new HorizontalScrollView.LayoutParams(WRAP, WRAP));
+        palette.addView(scroll, new LinearLayout.LayoutParams(MATCH, WRAP));
         return palette;
     }
 
-    private ImageView swatch(final int color, int nameRes) {
-        ImageView view = new ImageView(this);
-        view.setContentDescription(getString(nameRes));
-        view.setClickable(true);
-        view.setFocusable(true);
-        view.setOnClickListener(v -> {
+    private FrameLayout swatchView(final int color, int nameRes) {
+        FrameLayout cell = new FrameLayout(this);
+        cell.setContentDescription(getString(nameRes));
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        LinearLayout.LayoutParams cellParams =
+                new LinearLayout.LayoutParams(swatchSizePx(), swatchSizePx());
+        cellParams.setMargins(dp(1), 0, dp(1), 0);
+        cell.setLayoutParams(cellParams);
+
+        View dot = new View(this);
+        int inner = swatchSizePx() - dp(8);
+        cell.addView(dot, new FrameLayout.LayoutParams(inner, inner, Gravity.CENTER));
+
+        View ring = new View(this);
+        cell.addView(ring, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        cell.setOnClickListener(v -> {
             getSharedPreferences("settings", MODE_PRIVATE)
                     .edit().putInt("drawColor", color).apply();
             if (layer != null) layer.setInk(color);
+            ensurePenTool();
             updatePalette();
+            if (paletteExpanded) setPaletteExpanded(false);
         });
-        return view;
+        swatches.add(new Swatch(cell, ring, dot, color));
+        return cell;
+    }
+
+    private FrameLayout rainbowView() {
+        FrameLayout cell = new FrameLayout(this);
+        cell.setContentDescription(getString(R.string.overlay_custom_color));
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        LinearLayout.LayoutParams cellParams =
+                new LinearLayout.LayoutParams(swatchSizePx(), swatchSizePx());
+        cellParams.setMargins(dp(1), 0, dp(1), 0);
+        cell.setLayoutParams(cellParams);
+
+        View dot = new View(this);
+        GradientDrawable rainbow = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFF43F5E, 0xFFF59E0B, 0xFF22C55E, 0xFF3B82F6, 0xFFA855F7});
+        rainbow.setShape(GradientDrawable.OVAL);
+        dot.setBackground(rainbow);
+        int inner = swatchSizePx() - dp(8);
+        cell.addView(dot, new FrameLayout.LayoutParams(inner, inner, Gravity.CENTER));
+
+        View ring = new View(this);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setShape(GradientDrawable.OVAL);
+        outline.setColor(Color.TRANSPARENT);
+        outline.setStroke(dp(1), 0x33FFFFFF);
+        ring.setBackground(outline);
+        cell.addView(ring, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        cell.setOnClickListener(v -> openPicker());
+        return cell;
+    }
+
+    private FrameLayout strokeCell(final int index) {
+        FrameLayout cell = new FrameLayout(this);
+        cell.setContentDescription(getString(STROKE_NAMES[index]));
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        LinearLayout.LayoutParams cellParams =
+                new LinearLayout.LayoutParams(swatchSizePx(), swatchSizePx());
+        cellParams.setMargins(dp(1), 0, dp(1), 0);
+        cell.setLayoutParams(cellParams);
+
+        View ring = new View(this);
+        cell.addView(ring, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        View dot = new View(this);
+        int dotSize = dp(index == 0 ? 5 : index == 1 ? 8 : 11);
+        cell.addView(dot, new FrameLayout.LayoutParams(dotSize, dotSize, Gravity.CENTER));
+
+        cell.setOnClickListener(v -> {
+            strokeIndex = index;
+            getSharedPreferences("settings", MODE_PRIVATE)
+                    .edit().putInt("drawStroke", index).apply();
+            if (layer != null) layer.setStrokeDp(STROKE_DP[index]);
+            updateStrokeDots();
+        });
+        strokeRings.add(ring);
+        strokeDots.add(dot);
+        return cell;
+    }
+
+    private View paletteDivider() {
+        View divider = new View(this);
+        divider.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(1), dp(22));
+        params.setMargins(dp(5), 0, dp(5), 0);
+        divider.setLayoutParams(params);
+        return divider;
     }
 
     private void updatePalette() {
-        if (swatches.isEmpty()) return;
         int ink = inkColor(this);
-        int pad = Math.round(swatchDp() * 0.16f);
-        for (int i = 0; i < swatches.size() && i < PALETTE.length; i++) {
-            ImageView view = swatches.get(i);
-            boolean picked = PALETTE[i] == ink;
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(PALETTE[i]);
-            dot.setStroke(dp(picked ? 3 : 1),
-                    picked ? TEXT : (PALETTE[i] == 0xFFFFFFFF ? BORDER : 0x66FFFFFF));
-            view.setImageDrawable(dot);
-            view.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+        if (penBadge != null) penBadge.setBackground(circle(ink, 5, 0));
+        for (Swatch swatch : swatches) {
+            boolean picked = swatch.color == ink;
+            swatch.dot.setBackground(circle(swatch.color, 12, 0));
+            GradientDrawable ring = new GradientDrawable();
+            ring.setShape(GradientDrawable.OVAL);
+            ring.setColor(Color.TRANSPARENT);
+            if (picked) {
+                ring.setStroke(dp(2), TEXT);
+            } else {
+                ring.setStroke(dp(1),
+                        swatch.color == 0xFFFFFFFF ? BORDER : 0x33FFFFFF);
+            }
+            swatch.ring.setBackground(ring);
+        }
+        updateStrokeDots();
+    }
+
+    private void updateStrokeDots() {
+        for (int i = 0; i < strokeDots.size(); i++) {
+            boolean picked = i == strokeIndex;
+            strokeDots.get(i).setBackground(circle(picked ? TEXT : MUTED, 8, 0));
+            GradientDrawable outline = new GradientDrawable();
+            outline.setShape(GradientDrawable.OVAL);
+            outline.setColor(Color.TRANSPARENT);
+            if (picked) outline.setStroke(dp(1), 0x66FFFFFF);
+            strokeRings.get(i).setBackground(outline);
         }
     }
 
-    private int swatchDp() {
-        int button = TOOL_DP[sizeIndex(this)];
-        return Math.max(30, Math.round(button * 0.74f));
+    /** Opened or folded, the bar is measured again so it fits the tray. */
+    private void setPaletteExpanded(boolean expanded) {
+        if (palettePanel == null || paletteExpanded == expanded) return;
+        paletteExpanded = expanded;
+        palettePanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (paletteChevron != null) {
+            paletteChevron.animate().cancel();
+            paletteChevron.animate()
+                    .rotation(expanded ? 0f : 180f)
+                    .setDuration(160)
+                    .start();
+        }
+        if (paletteToggle != null) {
+            paletteToggle.setContentDescription(getString(
+                    expanded ? R.string.overlay_hide_colors : R.string.overlay_show_colors));
+        }
+        updatePalette();
+        if (panel != null && panelOpen) {
+            measurePanel();
+            movePanel();
+        }
     }
 
+    /** Forgets the open tray when the bar itself folds away. */
+    private void collapsePalette() {
+        if (!paletteExpanded) return;
+        paletteExpanded = false;
+        if (palettePanel != null) palettePanel.setVisibility(View.GONE);
+        if (paletteChevron != null) {
+            paletteChevron.animate().cancel();
+            paletteChevron.setRotation(180f);
+        }
+        if (paletteToggle != null) {
+            paletteToggle.setContentDescription(getString(R.string.overlay_show_colors));
+        }
+    }
+
+    /** The tray stays compact: it does not grow with the floating button. */
     private int swatchSizePx() {
-        return dp(swatchDp());
+        return dp(24);
+    }
+
+    private int toolButtonDp() {
+        return Math.min(44, Math.max(38, TOOL_DP[sizeIndex(this)]));
+    }
+
+    private LinearLayout.LayoutParams buttonParams(int sizeDp) {
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        params.setMargins(dp(1), 0, dp(1), 0);
+        return params;
+    }
+
+    private View divider() {
+        View divider = new View(this);
+        divider.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(1), dp(22));
+        params.setMargins(dp(4), 0, dp(4), 0);
+        divider.setLayoutParams(params);
+        return divider;
     }
 
     private ImageView toolButton(int iconRes, int labelRes, int sizeDp,
                                  View.OnClickListener click) {
         ImageView button = new ImageView(this);
-        if (iconRes != 0) {
-            button.setImageResource(iconRes);
-            button.setColorFilter(TEXT);
-        }
-        int pad = Math.round(sizeDp * 0.21f);
+        button.setImageResource(iconRes);
+        button.setColorFilter(TEXT);
+        int pad = Math.round(sizeDp * 0.24f);
         button.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
-        button.setBackground(round(Color.parseColor("#00000000"), 14, 0));
+        button.setBackground(round(0x00000000, 15, 0));
         button.setContentDescription(getString(labelRes));
         button.setClickable(true);
         button.setFocusable(true);
         button.setOnClickListener(click);
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
-        params.setMargins(dp(1), 0, dp(1), 0);
-        button.setLayoutParams(params);
+        button.setLayoutParams(buttonParams(sizeDp));
         return button;
     }
 
@@ -519,6 +810,30 @@ public class DrawOverlayService extends Service {
     private void pickTool(int tool) {
         boolean same = layer.getTool() == tool;
         layer.setTool(same ? DrawLayer.TOOL_NONE : tool);
+        updateLayerTouchable();
+        updateToolHighlight();
+        styleBubble(BUBBLE_DP[sizeIndex(this)]);
+    }
+
+    /**
+     * Picking a colour should be enough to start drawing: if no tool was
+     * active yet, arm the pen so the very next touch leaves ink.
+     */
+    private void ensurePenTool() {
+        if (layer == null) return;
+        if (layer.getTool() == DrawLayer.TOOL_NONE) {
+            layer.setTool(DrawLayer.TOOL_PEN);
+            updateLayerTouchable();
+            updateToolHighlight();
+            styleBubble(BUBBLE_DP[sizeIndex(this)]);
+        }
+    }
+
+    /** The shape slot swaps between the rectangle and the circle. */
+    private void cycleShape() {
+        if (layer == null) return;
+        layer.setTool(layer.getTool() == DrawLayer.TOOL_RECT
+                ? DrawLayer.TOOL_CIRCLE : DrawLayer.TOOL_RECT);
         updateLayerTouchable();
         updateToolHighlight();
         styleBubble(BUBBLE_DP[sizeIndex(this)]);
@@ -545,14 +860,16 @@ public class DrawOverlayService extends Service {
     }
 
     private void updateToolHighlight() {
-        if (toolbar == null) return;
+        if (penHolder == null || shapeButton == null) return;
         int tool = layer == null ? DrawLayer.TOOL_NONE : layer.getTool();
-        for (int i = 0; i < 3 && i < toolbar.getChildCount(); i++) {
-            ImageView button = (ImageView) toolbar.getChildAt(i);
-            int wanted = i == 0 ? DrawLayer.TOOL_PEN
-                    : i == 1 ? DrawLayer.TOOL_RECT : DrawLayer.TOOL_CIRCLE;
-            button.setColorFilter(tool == wanted ? ACTIVE : TEXT);
-        }
+        boolean pen = tool == DrawLayer.TOOL_PEN;
+        penHolder.setBackground(pen ? round(CHIP, 15, 0) : round(0x00000000, 15, 0));
+        boolean shape = tool == DrawLayer.TOOL_RECT || tool == DrawLayer.TOOL_CIRCLE;
+        shapeButton.setBackground(shape ? round(CHIP, 15, 0) : round(0x00000000, 15, 0));
+        shapeButton.setImageResource(tool == DrawLayer.TOOL_CIRCLE
+                ? R.drawable.ic_circle : R.drawable.ic_rect);
+        shapeButton.setContentDescription(getString(tool == DrawLayer.TOOL_CIRCLE
+                ? R.string.overlay_circle : R.string.overlay_rect));
     }
 
     private void updateLayerTouchable() {
@@ -594,15 +911,17 @@ public class DrawOverlayService extends Service {
     /** Reinsert the small control windows after the full-screen drawing window. */
     private void raiseControlsAboveLayer() {
         if (windowManager == null || layer == null || !layerAttached) return;
+        reAdd(bubble, bubbleParams);
+        reAdd(panel, panelParams);
+        if (menuOpen) reAdd(overflowPanel, menuParams);
+        if (pickerOpen) reAdd(pickerPanel, pickerParams);
+    }
+
+    private void reAdd(View view, WindowManager.LayoutParams params) {
+        if (view == null || params == null || view.getParent() == null) return;
         try {
-            if (bubble != null && bubble.getParent() != null) {
-                windowManager.removeView(bubble);
-                windowManager.addView(bubble, bubbleParams);
-            }
-            if (panel != null && panel.getParent() != null) {
-                windowManager.removeView(panel);
-                windowManager.addView(panel, panelParams);
-            }
+            windowManager.removeView(view);
+            windowManager.addView(view, params);
         } catch (Exception e) {
             Log.w("DrawOverlayService", "Could not raise drawing controls", e);
         }
@@ -629,30 +948,194 @@ public class DrawOverlayService extends Service {
         try {
             windowManager.updateViewLayout(bubble, bubbleParams);
         } catch (Exception ignored) { }
+    }
 
-        int tool = TOOL_DP[sizeIndex(this)];
-        if (toolbar != null) {
-            int inner = dp(tool);
-            int pad = Math.round(tool * 0.21f);
-            for (int i = 0; i < toolbar.getChildCount(); i++) {
-                View child = toolbar.getChildAt(i);
-                LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) child.getLayoutParams();
-                params.width = inner;
-                params.height = inner;
-                child.setLayoutParams(params);
-                child.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
+    /** The overflow menu: custom colour, clear, fold/unfold the tray, stop drawing. */
+    private void toggleOverflow() {
+        if (menuOpen) {
+            closeOverflow();
+            return;
+        }
+        if (panel == null) return;
+        closePicker();
+        overflowPanel = buildOverflow();
+        int width = dp(200);
+        overflowPanel.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int height = Math.max(1, overflowPanel.getMeasuredHeight());
+        menuParams = overlayParams(width, height);
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int x = panelParams.x + panelParams.width - width;
+        x = Math.max(dp(8), Math.min(x, screenWidth - width - dp(8)));
+        int y = panelParams.y + dp(56);
+        if (y + height > screenHeight - dp(24)) {
+            y = Math.max(dp(40), panelParams.y - height - dp(8));
+        }
+        menuParams.x = x;
+        menuParams.y = y;
+        try {
+            windowManager.addView(overflowPanel, menuParams);
+            menuOpen = true;
+            updateOverflowHighlight();
+        } catch (Exception e) {
+            Log.w("DrawOverlayService", "Could not open the tools menu", e);
+            overflowPanel = null;
+            menuParams = null;
+        }
+    }
+
+    private LinearLayout buildOverflow() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(PANEL, 16, BORDER));
+        card.setPadding(dp(4), dp(4), dp(4), dp(4));
+        card.setElevation(dp(10));
+
+        card.addView(menuRow(R.string.overlay_custom_color, v -> {
+            closeOverflow();
+            openPicker();
+        }));
+        card.addView(menuRow(R.string.overlay_clear, v -> {
+            if (layer != null) layer.clear();
+            updateToolHighlight();
+            updateLayerTouchable();
+            closeOverflow();
+        }));
+        card.addView(menuRow(paletteExpanded
+                ? R.string.overlay_hide_colors : R.string.overlay_show_colors, v -> {
+            setPaletteExpanded(!paletteExpanded);
+            closeOverflow();
+        }));
+        card.addView(menuRow(R.string.overlay_stop_draw, v -> {
+            closeOverflow();
+            stopDrawing();
+        }));
+        return card;
+    }
+
+    private TextView menuRow(int labelRes, View.OnClickListener click) {
+        TextView row = new TextView(this);
+        row.setText(labelRes);
+        row.setTextColor(TEXT);
+        row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(click);
+        return row;
+    }
+
+    private void closeOverflow() {
+        if (!menuOpen) return;
+        menuOpen = false;
+        remove(overflowPanel);
+        overflowPanel = null;
+        menuParams = null;
+        updateOverflowHighlight();
+    }
+
+    private void updateOverflowHighlight() {
+        if (overflowButton != null) {
+            overflowButton.setColorFilter(menuOpen ? ACTIVE : TEXT);
+        }
+    }
+
+    /** The rainbow dot opens a small HSV picker for any colour. */
+    private void openPicker() {
+        if (pickerOpen || panel == null) return;
+        closeOverflow();
+        pickerPanel = buildPicker();
+        int width = dp(250);
+        pickerPanel.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int height = Math.max(1, pickerPanel.getMeasuredHeight());
+        pickerParams = overlayParams(width, height);
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int x = Math.max(dp(8), (screenWidth - width) / 2);
+        int y = panelParams.y + panelParams.height + dp(8);
+        if (y + height > screenHeight - dp(24)) {
+            y = Math.max(dp(40), panelParams.y - height - dp(8));
+        }
+        pickerParams.x = x;
+        pickerParams.y = y;
+        try {
+            windowManager.addView(pickerPanel, pickerParams);
+            pickerOpen = true;
+        } catch (Exception e) {
+            Log.w("DrawOverlayService", "Could not open the colour picker", e);
+            pickerPanel = null;
+            pickerParams = null;
+        }
+    }
+
+    private LinearLayout buildPicker() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(PANEL, 18, BORDER));
+        card.setPadding(dp(12), dp(10), dp(12), dp(12));
+        card.setElevation(dp(12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.overlay_color_title);
+        title.setTextColor(TEXT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        pickerPreview = new View(this);
+        pickerPreview.setBackground(circle(inkColor(this), 11, 0));
+        LinearLayout.LayoutParams previewParams =
+                new LinearLayout.LayoutParams(dp(22), dp(22));
+        previewParams.setMargins(0, 0, dp(8), 0);
+        head.addView(pickerPreview, previewParams);
+
+        ImageView close = new ImageView(this);
+        close.setImageResource(R.drawable.ic_close);
+        close.setColorFilter(MUTED);
+        close.setPadding(dp(5), dp(5), dp(5), dp(5));
+        close.setContentDescription(getString(R.string.player_close));
+        close.setClickable(true);
+        close.setFocusable(true);
+        close.setOnClickListener(v -> closePicker());
+        head.addView(close, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        card.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        picker = new HsvPickerView(this);
+        picker.setColor(inkColor(this));
+        picker.setListener(color -> {
+            getSharedPreferences("settings", MODE_PRIVATE)
+                    .edit().putInt("drawColor", color).apply();
+            if (layer != null) layer.setInk(color);
+            ensurePenTool();
+            updatePalette();
+            if (pickerPreview != null) {
+                pickerPreview.setBackground(circle(color, 11, 0));
             }
-        }
-        int cell = swatchSizePx();
-        for (ImageView swatch : swatches) {
-            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) swatch.getLayoutParams();
-            params.width = cell;
-            params.height = cell;
-            swatch.setLayoutParams(params);
-        }
-        updatePalette();
-        measurePanel();
-        if (panelOpen) movePanel();
+        });
+        LinearLayout.LayoutParams pickerLp =
+                new LinearLayout.LayoutParams(MATCH, dp(168));
+        pickerLp.setMargins(0, dp(10), 0, 0);
+        card.addView(picker, pickerLp);
+        return card;
+    }
+
+    private void closePicker() {
+        if (!pickerOpen) return;
+        pickerOpen = false;
+        remove(pickerPanel);
+        pickerPanel = null;
+        picker = null;
+        pickerPreview = null;
+        pickerParams = null;
     }
 
     private void togglePanel() {
@@ -690,7 +1173,10 @@ public class DrawOverlayService extends Service {
     private void closePanel() {
         if (!panelOpen) return;
         panelOpen = false;
+        closePicker();
+        closeOverflow();
         if (panel != null) panel.setVisibility(View.GONE);
+        collapsePalette();
         updateLayerTouchable();
         handler.removeCallbacks(hidePanelTask);
         handler.removeCallbacks(hideBubbleTask);
@@ -833,12 +1319,31 @@ public class DrawOverlayService extends Service {
         handler.removeCallbacksAndMessages(null);
         remove(bubble);
         remove(panel);
+        remove(overflowPanel);
+        remove(pickerPanel);
         remove(layer);
         bubble = null;
         panel = null;
         toolbar = null;
+        penHolder = null;
+        penIcon = null;
+        penBadge = null;
+        shapeButton = null;
+        pauseButton = null;
+        overflowButton = null;
         palettePanel = null;
+        paletteToggle = null;
+        paletteChevron = null;
+        overflowPanel = null;
+        pickerPanel = null;
+        picker = null;
+        pickerPreview = null;
+        paletteExpanded = false;
+        menuOpen = false;
+        pickerOpen = false;
         swatches.clear();
+        strokeDots.clear();
+        strokeRings.clear();
         layer = null;
         super.onDestroy();
     }
@@ -870,6 +1375,167 @@ public class DrawOverlayService extends Service {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    private static final class Swatch {
+        final FrameLayout cell;
+        final View ring;
+        final View dot;
+        final int color;
+
+        Swatch(FrameLayout cell, View ring, View dot, int color) {
+            this.cell = cell;
+            this.ring = ring;
+            this.dot = dot;
+            this.color = color;
+        }
+    }
+
+    /** A small HSV square with a hue bar, used for colours beyond the ten dots. */
+    private static final class HsvPickerView extends View {
+
+        interface Listener {
+            void onColorChanged(int color);
+        }
+
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF sv = new RectF();
+        private final RectF hueBar = new RectF();
+        private Shader svShader;
+        private Shader hueShader;
+        private Listener listener;
+        private float hue;
+        private float sat = 1f;
+        private float val = 1f;
+        private int dragging = -1;
+
+        HsvPickerView(Context context) {
+            super(context);
+            float density = context.getResources().getDisplayMetrics().density;
+            outline.setStyle(Paint.Style.STROKE);
+            outline.setStrokeWidth(1.6f * density);
+            fill.setStyle(Paint.Style.FILL);
+            setClickable(true);
+        }
+
+        void setListener(Listener listener) {
+            this.listener = listener;
+        }
+
+        void setColor(int color) {
+            float[] hsv = new float[3];
+            Color.colorToHSV(color, hsv);
+            hue = hsv[0];
+            sat = hsv[1];
+            val = hsv[2];
+            rebuildShaders();
+            invalidate();
+        }
+
+        int getColor() {
+            return Color.HSVToColor(new float[]{hue, sat, val});
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            float left = dp(1);
+            float right = w - dp(1);
+            float hueHeight = dp(16);
+            float gap = dp(10);
+            sv.set(left, dp(1), right, Math.max(dp(40), h - dp(1) - hueHeight - gap));
+            hueBar.set(left, sv.bottom + gap, right, h - dp(1));
+            rebuildShaders();
+        }
+
+        private void rebuildShaders() {
+            if (sv.width() <= 0 || sv.height() <= 0) return;
+            int pure = Color.HSVToColor(new float[]{hue, 1f, 1f});
+            LinearGradient across = new LinearGradient(sv.left, sv.top, sv.right, sv.top,
+                    Color.WHITE, pure, Shader.TileMode.CLAMP);
+            LinearGradient down = new LinearGradient(sv.left, sv.top, sv.left, sv.bottom,
+                    Color.WHITE, Color.BLACK, Shader.TileMode.CLAMP);
+            svShader = new ComposeShader(across, down, PorterDuff.Mode.MULTIPLY);
+            int[] hues = {0xFFFF3B30, 0xFFFFCC00, 0xFF34C759, 0xFF32ADE6,
+                    0xFF007AFF, 0xFFAF52DE, 0xFFFF3B30};
+            hueShader = new LinearGradient(hueBar.left, hueBar.top, hueBar.right,
+                    hueBar.top, hues, null, Shader.TileMode.CLAMP);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (svShader != null) {
+                fill.setShader(svShader);
+                canvas.drawRoundRect(sv, dp(10), dp(10), fill);
+            }
+            if (hueShader != null) {
+                fill.setShader(hueShader);
+                canvas.drawRoundRect(hueBar, dp(8), dp(8), fill);
+            }
+            fill.setShader(null);
+
+            float mx = sv.left + sat * sv.width();
+            float my = sv.top + (1f - val) * sv.height();
+            outline.setColor(0x66000000);
+            canvas.drawCircle(mx, my, dp(8), outline);
+            outline.setColor(Color.WHITE);
+            canvas.drawCircle(mx, my, dp(7), outline);
+
+            float hx = hueBar.left + (hue / 360f) * hueBar.width();
+            fill.setColor(Color.WHITE);
+            canvas.drawRoundRect(hx - dp(3), hueBar.top - dp(2),
+                    hx + dp(3), hueBar.bottom + dp(2), dp(3), dp(3), fill);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (sv.contains(event.getX(), event.getY())) {
+                        dragging = 0;
+                    } else if (hueBar.contains(event.getX(), event.getY())) {
+                        dragging = 1;
+                    } else {
+                        dragging = -1;
+                    }
+                    if (dragging < 0) return false;
+                    if (getParent() != null) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    apply(event.getX(), event.getY());
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (dragging >= 0) apply(event.getX(), event.getY());
+                    return dragging >= 0;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = -1;
+                    return true;
+                default:
+                    return dragging >= 0;
+            }
+        }
+
+        private void apply(float x, float y) {
+            if (dragging == 0) {
+                sat = clamp01((x - sv.left) / sv.width());
+                val = 1f - clamp01((y - sv.top) / sv.height());
+            } else if (dragging == 1) {
+                hue = clamp01((x - hueBar.left) / hueBar.width()) * 359.9f;
+                rebuildShaders();
+            }
+            invalidate();
+            if (listener != null) listener.onColorChanged(getColor());
+        }
+
+        private float dp(float value) {
+            return value * getResources().getDisplayMetrics().density;
+        }
+
+        private static float clamp01(float value) {
+            return value < 0f ? 0f : (value > 1f ? 1f : value);
+        }
+    }
+
     /**
      * The transparent canvas over the whole screen. Touches only reach it while
      * a tool is picked, so the phone stays usable the rest of the time.
@@ -886,6 +1552,7 @@ public class DrawOverlayService extends Service {
         private static final class Shape {
             final int tool;
             final int color;
+            final float width;
             final float startX;
             final float startY;
             float endX;
@@ -894,9 +1561,11 @@ public class DrawOverlayService extends Service {
             float lastX;
             float lastY;
 
-            Shape(int tool, int color, float startX, float startY, float endX, float endY) {
+            Shape(int tool, int color, float width, float startX, float startY,
+                  float endX, float endY) {
                 this.tool = tool;
                 this.color = color;
+                this.width = width;
                 this.startX = startX;
                 this.startY = startY;
                 this.endX = endX;
@@ -925,7 +1594,8 @@ public class DrawOverlayService extends Service {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private Shape current;
         private int tool = TOOL_NONE;
-        private int ink = INK;
+        private int ink = DEFAULT_INK;
+        private float strokeDp = 4f;
 
         DrawLayer(Context context) {
             super(context);
@@ -940,6 +1610,11 @@ public class DrawOverlayService extends Service {
         /** New strokes use this colour; what is already drawn keeps its own. */
         void setInk(int color) {
             ink = color;
+        }
+
+        /** The width of new strokes, in dp. */
+        void setStrokeDp(float value) {
+            strokeDp = Math.max(1f, value);
         }
 
         int getTool() {
@@ -967,7 +1642,7 @@ public class DrawOverlayService extends Service {
             if (tool == TOOL_NONE) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    current = new Shape(tool, ink, event.getX(), event.getY(),
+                    current = new Shape(tool, ink, dp(strokeDp), event.getX(), event.getY(),
                             event.getX(), event.getY());
                     invalidate();
                     return true;
@@ -1007,6 +1682,7 @@ public class DrawOverlayService extends Service {
 
         private void drawShape(Canvas canvas, Shape shape) {
             paint.setColor(shape.color);
+            paint.setStrokeWidth(shape.width);
             if (shape.tool == TOOL_PEN) {
                 if (shape.path != null) canvas.drawPath(shape.path, paint);
                 return;

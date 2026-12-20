@@ -99,6 +99,8 @@ public class MainActivity extends Activity {
     private int GREEN;
     private int NAV;
     private int NAV_ACTIVE;
+    /** The pill behind the picked bottom-bar item: a step stronger than cards. */
+    private int NAV_SELECTED;
     private boolean lightTheme;
 
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
@@ -133,7 +135,21 @@ public class MainActivity extends Activity {
     private final List<TextView> settingsTabs = new ArrayList<>();
     private final List<View> settingsSections = new ArrayList<>();
     private HorizontalScrollView settingsTabScroll;
+    /** Two even rows of three tabs, so every label stays in view. */
+    private LinearLayout settingsTabHost;
     private LinearLayout recordingsPageList;
+    /** Floating hint shown while holding the Record nav item and sliding right. */
+    private FrameLayout quickStartOverlay;
+    private View quickStartFill;
+    private TextView quickStartLabel;
+    private ImageView quickStartIcon;
+    private Runnable quickHoldRunnable;
+    private boolean quickHoldActive;
+    private boolean quickArmed;
+    private float quickDownX;
+    private float quickDownY;
+    /** True for the next start when it came from the slide-to-record gesture. */
+    private boolean quickStartPending;
     private boolean settingsRevealed;
     private boolean recordingsRevealed;
     /** The separate permissions section: collapsed by default when the app opens. */
@@ -257,6 +273,8 @@ public class MainActivity extends Activity {
     private boolean updateDownloading;
     /** The APK waiting for the one-time "install apps" permission. */
     private java.io.File pendingInstall;
+    /** True when the user allowed installs first and the download should carry on. */
+    private boolean pendingUpdateDownload;
     private TextView updateValueView;
     /** What the updates row says; kept while Settings is not built yet. */
     private String updateState;
@@ -297,6 +315,7 @@ public class MainActivity extends Activity {
             GREEN = Color.parseColor("#16A34A");
             NAV = Color.parseColor("#FFFFFF");
             NAV_ACTIVE = Color.parseColor("#F4F4F5");
+            NAV_SELECTED = Color.parseColor("#E4E4E7");
         } else {
             BG = Color.parseColor("#09090B");
             CARD = Color.parseColor("#111113");
@@ -310,6 +329,7 @@ public class MainActivity extends Activity {
             GREEN = Color.parseColor("#22C55E");
             NAV = Color.parseColor("#18181B");
             NAV_ACTIVE = Color.parseColor("#27272A");
+            NAV_SELECTED = Color.parseColor("#3F3F46");
         }
     }
 
@@ -362,6 +382,16 @@ public class MainActivity extends Activity {
             boolean active = RecorderService.isRecording || RecorderService.isStarting()
                     || uiRecording || uiStartPending || sawRecording;
             handler.postDelayed(this, active ? 1_000 : 2_500);
+        }
+    };
+
+    /** Checks GitHub again every quarter hour while the app stays open. */
+    private final Runnable updateCheckLoop = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing()) return;
+            checkForUpdates(false);
+            handler.postDelayed(this, 15L * 60 * 1000);
         }
     };
 
@@ -486,12 +516,30 @@ public class MainActivity extends Activity {
         RotationLock.rememberUserLock(this);
         updateRegionValue();
         // The update was waiting for "install unknown apps": the user may have
-        // just allowed it, so the install goes on without another tap.
-        if (pendingInstall != null && canInstallUpdates()) {
-            java.io.File apk = pendingInstall;
-            pendingInstall = null;
-            UpdateChecker.install(this, apk);
+        // just allowed it, so the install (or the download it was waiting on)
+        // goes on without another tap.
+        if (pendingInstall != null) {
+            if (canInstallUpdates()) {
+                java.io.File apk = pendingInstall;
+                pendingInstall = null;
+                pendingUpdateDownload = false;
+                UpdateChecker.install(this, apk);
+            } else {
+                // Back from the setting without allowing installs: keep the
+                // downloaded update aside until the user asks again.
+                pendingInstall = null;
+            }
+        } else if (pendingUpdateDownload) {
+            pendingUpdateDownload = false;
+            if (canInstallUpdates() && pendingUpdate != null && !updateDownloading) {
+                downloadUpdate();
+            }
         }
+        // Look for a newer release again when the app comes back to the front;
+        // the check is throttled, so this costs nothing when nothing changed.
+        maybeCheckUpdates();
+        handler.removeCallbacks(updateCheckLoop);
+        handler.postDelayed(updateCheckLoop, 15L * 60 * 1000);
         // A recording that went on while another app was in front: bring the
         // pulsing dot back now that this screen is the one in front again.
         if (uiRecording && RecorderService.isRecording) startDotAnimation();
@@ -505,6 +553,8 @@ public class MainActivity extends Activity {
         // animation of its own) are put away so a game and the shade stay
         // smooth.
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(updateCheckLoop);
+        dismissQuickGesture();
         stopDotAnimation();
     }
 
@@ -538,6 +588,8 @@ public class MainActivity extends Activity {
             dotAnimator.cancel();
             dotAnimator = null;
         }
+        handler.removeCallbacks(updateCheckLoop);
+        dismissQuickGesture();
         ShizukuBridge.removePermissionListener(shizukuPermissionListener);
         try { thumbPool.shutdownNow(); } catch (Exception ignored) { }
         super.onDestroy();
@@ -658,7 +710,7 @@ public class MainActivity extends Activity {
         navWrap.addView(navBar, new FrameLayout.LayoutParams(dp(360), WRAP, Gravity.CENTER));
 
         navIndicator = new View(this);
-        navIndicator.setBackground(round(NAV_ACTIVE, 28, 0));
+        navIndicator.setBackground(round(NAV_SELECTED, 28, 0));
         FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(dp(116), dp(56));
         indicatorParams.gravity = Gravity.START | Gravity.TOP;
         indicatorParams.setMargins(0, dp(7), 0, 0);
@@ -686,6 +738,9 @@ public class MainActivity extends Activity {
         navSettingsLabel = (TextView) navSettings.getChildAt(1);
         navSettings.setOnClickListener(v -> showScreen(1));
         nav.addView(navSettings, new LinearLayout.LayoutParams(0, dp(56), 1f));
+
+        setupQuickRecordGesture();
+        buildQuickStartOverlay();
 
         nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (navIndicator == null) return;
@@ -762,6 +817,17 @@ public class MainActivity extends Activity {
             // the dock leaves the rest of the gap (smaller in landscape).
             int gap = dp(landscape ? 16 : 30);
             navDock.setPadding(insetLeft, 0, insetRight, Math.max(0, gap + insetBottom - dp(16)));
+            if (quickStartOverlay != null) {
+                ViewGroup.LayoutParams raw = quickStartOverlay.getLayoutParams();
+                if (raw instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams qlp = (FrameLayout.LayoutParams) raw;
+                    int bottom = gap + insetBottom + dp(70) + dp(12);
+                    if (qlp.bottomMargin != bottom) {
+                        qlp.bottomMargin = bottom;
+                        quickStartOverlay.setLayoutParams(qlp);
+                    }
+                }
+            }
         }
     }
 
@@ -945,19 +1011,17 @@ public class MainActivity extends Activity {
         LinearLayout list = addScrollList(settingsScroll, 1);
         settingsList = list;
 
-        // One part of the settings at a time: this row of tabs picks it, so the
-        // list stays short and a value is found without scrolling far.
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.setClipToPadding(false);
-        tabScroll.addView(tabRow, new LinearLayout.LayoutParams(WRAP, WRAP));
-        list.addView(tabScroll, lp(MATCH, WRAP, 0, 6, 0, 0));
-        settingsTabScroll = tabScroll;
+        // One part of the settings at a time: these tabs pick it, so the list
+        // stays short and a value is found without scrolling far. Six tabs sit
+        // in two even rows of three so bigger labels all fit on screen.
+        LinearLayout tabHost = new LinearLayout(this);
+        tabHost.setOrientation(LinearLayout.VERTICAL);
+        list.addView(tabHost, lp(MATCH, WRAP, 0, 8, 0, 0));
+        settingsTabHost = tabHost;
+        settingsTabScroll = null;
 
         // General comes first: the everyday parts, so they are one tap away.
-        LinearLayout generalCard = settingsSection(list, tabRow, R.string.tab_general);
+        LinearLayout generalCard = settingsSection(list, R.string.tab_general);
         languageValueView = addRow(generalCard, R.drawable.ic_language, R.string.row_language,
                 "", true, this::chooseLanguage);
         divider(generalCard);
@@ -1031,7 +1095,7 @@ public class MainActivity extends Activity {
 
         // Capture: picture shape first, then sound-related timing, codec and
         // the on/off game-priority switch last.
-        LinearLayout qualityCard = settingsSection(list, tabRow, R.string.tab_capture);
+        LinearLayout qualityCard = settingsSection(list, R.string.tab_capture);
         resolutionValueView = addRow(qualityCard, R.drawable.ic_screen, R.string.row_resolution,
                 "", true, this::chooseResolution);
         divider(qualityCard);
@@ -1062,7 +1126,7 @@ public class MainActivity extends Activity {
         divider(qualityCard);
         addHint(qualityCard, R.string.hint_performance);
 
-        LinearLayout audioCard = settingsSection(list, tabRow, R.string.tab_audio);
+        LinearLayout audioCard = settingsSection(list, R.string.tab_audio);
         audioValueView = addRow(audioCard, R.drawable.ic_mic, R.string.row_audio,
                 "", true, this::chooseAudioSource);
         divider(audioCard);
@@ -1073,7 +1137,7 @@ public class MainActivity extends Activity {
 
         // Drawing has a tab of its own: everything that puts something on the
         // screen belongs together, apart from the recording settings.
-        LinearLayout drawCard = settingsSection(list, tabRow, R.string.tab_draw);
+        LinearLayout drawCard = settingsSection(list, R.string.tab_draw);
         drawSwitch = addSwitchRow(drawCard, R.drawable.ic_pen, R.string.row_draw,
                 drawOverlay, this::onDrawSwitch);
         divider(drawCard);
@@ -1092,7 +1156,7 @@ public class MainActivity extends Activity {
         addHint(drawCard, R.string.hint_draw_mode);
 
         // Everything that goes through Shizuku lives in one tab as well.
-        LinearLayout shizukuCard = settingsSection(list, tabRow, R.string.tab_shizuku);
+        LinearLayout shizukuCard = settingsSection(list, R.string.tab_shizuku);
         shizukuValueView = addRow(shizukuCard, R.drawable.ic_chip, R.string.row_shizuku,
                 "", true, this::openShizukuStatus);
         // Super Island is a Xiaomi feature, so the rows only exist there.
@@ -1110,7 +1174,7 @@ public class MainActivity extends Activity {
             addHint(shizukuCard, R.string.hint_island_beta);
         }
 
-        LinearLayout aboutCard = settingsSection(list, tabRow, R.string.tab_about);
+        LinearLayout aboutCard = settingsSection(list, R.string.tab_about);
         addRow(aboutCard, R.drawable.ic_info, R.string.row_version, versionName(), false, null);
         divider(aboutCard);
         // Settings is built on first opening, possibly after the check has
@@ -1133,17 +1197,31 @@ public class MainActivity extends Activity {
      * One settings part: its tab in the row and the card it shows. Only the
      * picked part is visible, so nothing has to be scrolled past.
      */
-    private LinearLayout settingsSection(LinearLayout list, LinearLayout tabRow, int titleRes) {
+    private LinearLayout settingsSection(LinearLayout list, int titleRes) {
         final int index = settingsTabs.size();
-        TextView tab = label(getString(titleRes), 12, FAINT, true);
+        if (index % 3 == 0) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(MATCH, WRAP);
+            if (index > 0) rowParams.topMargin = dp(6);
+            settingsTabHost.addView(row, rowParams);
+        }
+        LinearLayout tabRow = (LinearLayout) settingsTabHost.getChildAt(index / 3);
+
+        TextView tab = label(getString(titleRes), 14, MUTED, true);
         tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(8), dp(9), dp(8), dp(9));
+        tab.setPadding(dp(6), dp(10), dp(6), dp(10));
+        tab.setMinHeight(dp(42));
         tab.setSingleLine(true);
         tab.setClickable(true);
+        tab.setFocusable(true);
+        tab.setSelected(false);
         tab.setOnClickListener(v -> selectSettingsTab(index));
+        pressEffect(tab);
         settingsTabs.add(tab);
-        LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(WRAP, WRAP);
-        tabParams.setMargins(0, 0, dp(4), 0);
+        LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        int col = index % 3;
+        tabParams.setMargins(col == 0 ? 0 : dp(3), 0, col == 2 ? 0 : dp(3), 0);
         tabRow.addView(tab, tabParams);
 
         LinearLayout section = card();
@@ -1154,37 +1232,52 @@ public class MainActivity extends Activity {
 
     private void selectSettingsTab(int index) {
         if (index < 0 || index >= settingsSections.size()) return;
+        boolean animate = settingsRevealed;
         for (int i = 0; i < settingsSections.size(); i++) {
             boolean on = i == index;
             View section = settingsSections.get(i);
+            boolean wasVisible = section.getVisibility() == View.VISIBLE;
             section.setVisibility(on ? View.VISIBLE : View.GONE);
+            if (on && !wasVisible && animate) {
+                section.setAlpha(0f);
+                section.setTranslationY(dp(8));
+                section.animate().alpha(1f).translationY(0f)
+                        .setDuration(190)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .withEndAction(() -> {
+                            section.setAlpha(1f);
+                            section.setTranslationY(0f);
+                        }).start();
+            } else if (on) {
+                section.setAlpha(1f);
+                section.setTranslationY(0f);
+            }
             if (i < settingsTabs.size()) {
                 TextView tab = settingsTabs.get(i);
-                tab.setBackground(on ? round(NAV_ACTIVE, 10, 0) : null);
-                tab.setTextColor(on ? TEXT : FAINT);
+                boolean changed = tab.isSelected() != on;
+                tab.setSelected(on);
+                tab.setBackground(on ? round(NAV_ACTIVE, 13, 0) : null);
+                tab.setTextColor(on ? TEXT : MUTED);
+                tab.setAlpha(on ? 1f : 0.82f);
+                if (on && animate && changed) {
+                    tab.animate().cancel();
+                    tab.setScaleX(0.94f);
+                    tab.setScaleY(0.94f);
+                    tab.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(180)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.5f))
+                            .start();
+                } else if (!on) {
+                    tab.animate().cancel();
+                    tab.setScaleX(1f);
+                    tab.setScaleY(1f);
+                }
             }
         }
         if (permissionsCard != null) {
             permissionsCard.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         }
         if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
-        // Keep the picked tab in sight: the row is wider than the screen when
-        // there are many parts.
-        final HorizontalScrollView row = settingsTabScroll;
-        if (row != null && index < settingsTabs.size()) {
-            final View tab = settingsTabs.get(index);
-            row.post(new Runnable() {
-                @Override
-                public void run() {
-                    int pad = dp(12);
-                    if (tab.getLeft() - row.getScrollX() < pad) {
-                        row.smoothScrollTo(Math.max(0, tab.getLeft() - pad), 0);
-                    } else if (tab.getRight() - row.getScrollX() > row.getWidth() - pad) {
-                        row.smoothScrollTo(tab.getRight() - row.getWidth() + pad, 0);
-                    }
-                }
-            });
-        }
     }
 
     /** Expands or folds the separate permissions card. */
@@ -1903,9 +1996,12 @@ public class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
 
         // The frame shown follows the handle being dragged; the same box plays
-        // the piece back while it is being chosen.
-        final FrameLayout stage = new FrameLayout(this);
+        // the piece back while it is being chosen. Pinch, double-tap or the
+        // corner chip zoom the preview, so a narrow portrait frame can be
+        // inspected closely just like a landscape one.
+        final ZoomPreview stage = new ZoomPreview(this);
         stage.setBackground(round(0xFF000000, 12, BORDER));
+        stage.setVideoAspect(item.width, item.height);
         int stageHeight = dp(200);
         int[] screen = nativeSize();
         int innerWidth = screen[0] - dp(22 * 2) - dp(20 * 2);
@@ -1917,11 +2013,11 @@ public class MainActivity extends Activity {
 
         final ImageView frameView = new ImageView(this);
         frameView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        stage.addView(frameView, new FrameLayout.LayoutParams(MATCH, MATCH));
+        stage.content().addView(frameView, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         final VideoView player = new VideoView(this);
         player.setVisibility(View.GONE);
-        stage.addView(player, new FrameLayout.LayoutParams(MATCH, MATCH));
+        stage.content().addView(player, new FrameLayout.LayoutParams(MATCH, MATCH));
         // The player is given exactly the video's shape and centred, otherwise
         // a portrait recording is drawn against the left edge of the box.
         stage.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
@@ -1948,9 +2044,29 @@ public class MainActivity extends Activity {
         final ImageView playButton = new ImageView(this);
         playButton.setImageResource(R.drawable.ic_play);
         playButton.setColorFilter(Color.WHITE);
-        playButton.setBackground(round(0x59000000, 22, 0));
+        playButton.setBackground(round(0x88000000, 22, 0x44FFFFFF));
         playButton.setPadding(dp(11), dp(11), dp(11), dp(11));
+        playButton.setElevation(dp(3));
         stage.addView(playButton, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
+
+        final TextView zoomChip = label("1×", 11, Color.WHITE, true);
+        zoomChip.setGravity(Gravity.CENTER);
+        zoomChip.setBackground(round(0x99000000, 11, 0x33FFFFFF));
+        zoomChip.setPadding(dp(8), dp(4), dp(8), dp(4));
+        zoomChip.setContentDescription(getString(R.string.trim_zoom));
+        zoomChip.setClickable(true);
+        zoomChip.setFocusable(true);
+        zoomChip.setOnClickListener(v -> stage.toggleZoom());
+        FrameLayout.LayoutParams zoomParams = new FrameLayout.LayoutParams(
+                WRAP, WRAP, Gravity.BOTTOM | Gravity.END);
+        zoomParams.setMargins(dp(8), 0, dp(8), dp(8));
+        stage.addView(zoomChip, zoomParams);
+        stage.setOnZoomChangeListener(zoom -> {
+            String text = Math.abs(zoom - Math.rint(zoom)) < 0.05f
+                    ? Math.round(zoom) + "×"
+                    : String.format(Locale.US, "%.1f×", zoom);
+            if (!text.contentEquals(zoomChip.getText())) zoomChip.setText(text);
+        });
 
         final TextView fromLabel = label(
                 getString(R.string.trim_from, formatLength(0)), 12, MUTED, true);
@@ -2138,7 +2254,7 @@ public class MainActivity extends Activity {
                         retriever = new MediaMetadataRetriever();
                         retriever.setDataSource(MainActivity.this, item.uri);
                     }
-                    bitmap = frameAt(retriever, at, item.width, item.height, 480);
+                    bitmap = frameAt(retriever, at, item.width, item.height, 720);
                 } catch (Exception ignored) {
                 }
                 if (bitmap == null) return;
@@ -2676,6 +2792,246 @@ public class MainActivity extends Activity {
             icon.setScaleY(1f);
             label.setAlpha(1f);
         }
+    }
+
+    /** Builds the floating "slide right to record" hint above the nav bar. */
+    private void buildQuickStartOverlay() {
+        if (rootView == null) return;
+        quickStartOverlay = new FrameLayout(this);
+        quickStartOverlay.setBackground(round(CARD, 26, BORDER));
+        quickStartOverlay.setElevation(dp(10));
+        quickStartOverlay.setVisibility(View.GONE);
+        quickStartOverlay.setAlpha(0f);
+
+        quickStartFill = new View(this);
+        quickStartFill.setBackground(round(RED, 26, 0));
+        quickStartFill.setAlpha(0.20f);
+        quickStartOverlay.addView(quickStartFill,
+                new FrameLayout.LayoutParams(0, MATCH, Gravity.START));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.HORIZONTAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(18), 0, dp(18), 0);
+
+        quickStartIcon = new ImageView(this);
+        quickStartIcon.setImageResource(R.drawable.ic_record);
+        quickStartIcon.setColorFilter(RED);
+        content.addView(quickStartIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        quickStartLabel = label(getString(R.string.quick_slide_hint), 14, TEXT, true);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        labelParams.setMargins(dp(10), 0, 0, 0);
+        content.addView(quickStartLabel, labelParams);
+        quickStartOverlay.addView(content, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                dp(264), dp(52), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        rootView.addView(quickStartOverlay, params);
+    }
+
+    /**
+     * Hold the Record icon in the bottom bar and slide right: once the red
+     * fill reaches the end and the finger lifts, recording starts right away
+     * with the countdown skipped.
+     */
+    private void setupQuickRecordGesture() {
+        if (navRecord == null) return;
+        final int touchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final float threshold = Math.max(dp(96), dp(132));
+        navRecord.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN: {
+                    cancelQuickHold();
+                    quickHoldActive = false;
+                    quickArmed = false;
+                    quickDownX = event.getRawX();
+                    quickDownY = event.getRawY();
+                    v.animate().cancel();
+                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
+                    final View target = v;
+                    quickHoldRunnable = () -> {
+                        quickHoldRunnable = null;
+                        if (RecorderService.isRecording || RecorderService.isStarting()
+                                || uiStartPending || updateDownloading) return;
+                        quickHoldActive = true;
+                        quickArmed = false;
+                        showQuickStartOverlay();
+                        target.performHapticFeedback(
+                                android.view.HapticFeedbackConstants.LONG_PRESS);
+                    };
+                    handler.postDelayed(quickHoldRunnable, 320);
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float dx = event.getRawX() - quickDownX;
+                    float dy = event.getRawY() - quickDownY;
+                    if (!quickHoldActive) {
+                        if (quickHoldRunnable != null && Math.hypot(dx, dy) > touchSlop) {
+                            handler.removeCallbacks(quickHoldRunnable);
+                            quickHoldRunnable = null;
+                        }
+                        return true;
+                    }
+                    float progress = Math.max(0f, Math.min(1f, dx / threshold));
+                    updateQuickStartOverlay(progress);
+                    boolean armed = progress >= 1f;
+                    if (armed != quickArmed) {
+                        quickArmed = armed;
+                        int haptic = armed
+                                ? (Build.VERSION.SDK_INT >= 30
+                                ? android.view.HapticFeedbackConstants.CONFIRM
+                                : android.view.HapticFeedbackConstants.LONG_PRESS)
+                                : android.view.HapticFeedbackConstants.CLOCK_TICK;
+                        v.performHapticFeedback(haptic);
+                    }
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL: {
+                    boolean wasHold = quickHoldActive;
+                    boolean wasArmed = quickArmed;
+                    float dx = event.getRawX() - quickDownX;
+                    boolean up = event.getActionMasked()
+                            == android.view.MotionEvent.ACTION_UP;
+                    cancelQuickHold();
+                    quickHoldActive = false;
+                    quickArmed = false;
+                    v.setPressed(false);
+                    v.animate().cancel();
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(170)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                            .start();
+                    if (wasHold) {
+                        hideQuickStartOverlay();
+                        if (up && wasArmed) {
+                            triggerQuickRecord();
+                        } else if (up && dx > threshold * 0.25f) {
+                            Toast.makeText(this, R.string.quick_slide_short,
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    } else {
+                        hideQuickStartOverlay();
+                        if (up) v.performClick();
+                    }
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        });
+    }
+
+    private void cancelQuickHold() {
+        if (quickHoldRunnable != null) {
+            handler.removeCallbacks(quickHoldRunnable);
+            quickHoldRunnable = null;
+        }
+    }
+
+    private void dismissQuickGesture() {
+        cancelQuickHold();
+        quickHoldActive = false;
+        quickArmed = false;
+        if (quickStartOverlay != null) {
+            quickStartOverlay.animate().cancel();
+            quickStartOverlay.setVisibility(View.GONE);
+            quickStartOverlay.setAlpha(0f);
+        }
+        resetNavRecordVisual();
+    }
+
+    private void showQuickStartOverlay() {
+        if (quickStartOverlay == null) return;
+        quickStartOverlay.animate().cancel();
+        quickStartOverlay.setVisibility(View.VISIBLE);
+        quickStartOverlay.setAlpha(0f);
+        quickStartOverlay.setTranslationY(dp(12));
+        quickStartOverlay.animate().alpha(1f).translationY(0f).setDuration(180)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        updateQuickStartOverlay(0f);
+    }
+
+    private void updateQuickStartOverlay(float progress) {
+        if (quickStartOverlay == null || quickStartFill == null) return;
+        int width = quickStartOverlay.getWidth();
+        if (width <= 0) width = dp(264);
+        ViewGroup.LayoutParams raw = quickStartFill.getLayoutParams();
+        int fillWidth = Math.round(width * progress);
+        if (raw.width != fillWidth) {
+            raw.width = fillWidth;
+            quickStartFill.setLayoutParams(raw);
+        }
+        quickStartFill.setAlpha(0.18f + 0.20f * progress);
+
+        boolean armed = progress >= 1f;
+        int textRes = armed ? R.string.quick_slide_armed : R.string.quick_slide_hint;
+        String text = getString(textRes);
+        if (quickStartLabel != null && !text.contentEquals(quickStartLabel.getText())) {
+            quickStartLabel.setText(text);
+            quickStartLabel.setTextColor(armed ? RED : TEXT);
+            quickStartLabel.animate().cancel();
+            quickStartLabel.setScaleX(1f);
+            quickStartLabel.setScaleY(1f);
+            if (armed) {
+                quickStartLabel.animate().scaleX(1.05f).scaleY(1.05f).setDuration(120)
+                        .withEndAction(() -> quickStartLabel.animate()
+                                .scaleX(1f).scaleY(1f).setDuration(160).start())
+                        .start();
+            }
+        }
+        if (navRecordIcon != null) {
+            int base = screen == 0 ? TEXT : FAINT;
+            navRecordIcon.setColorFilter(blendColor(base, RED, progress));
+            navRecordLabel.setTextColor(blendColor(base, RED, progress));
+            navRecordIcon.setScaleX(1f + 0.22f * progress);
+            navRecordIcon.setScaleY(1f + 0.22f * progress);
+        }
+    }
+
+    private void hideQuickStartOverlay() {
+        if (quickStartOverlay != null) {
+            quickStartOverlay.animate().cancel();
+            quickStartOverlay.animate().alpha(0f).translationY(dp(8)).setDuration(140)
+                    .withEndAction(() -> {
+                        if (quickStartOverlay != null && !quickHoldActive) {
+                            quickStartOverlay.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+        if (quickStartFill != null) {
+            ViewGroup.LayoutParams raw = quickStartFill.getLayoutParams();
+            raw.width = 0;
+            quickStartFill.setLayoutParams(raw);
+        }
+        resetNavRecordVisual();
+    }
+
+    private void resetNavRecordVisual() {
+        if (navRecordIcon == null) return;
+        int color = screen == 0 ? TEXT : FAINT;
+        navRecordIcon.setColorFilter(color);
+        if (navRecordLabel != null) navRecordLabel.setTextColor(color);
+        navRecordIcon.setScaleX(1f);
+        navRecordIcon.setScaleY(1f);
+    }
+
+    private void triggerQuickRecord() {
+        if (RecorderService.isBusy() || uiStartPending) return;
+        showScreen(0);
+        quickStartPending = true;
+        beginStart(true);
+    }
+
+    private static int blendColor(int from, int to, float fraction) {
+        float f = Math.max(0f, Math.min(1f, fraction));
+        int a = (int) (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * f);
+        int r = (int) (Color.red(from) + (Color.red(to) - Color.red(from)) * f);
+        int g = (int) (Color.green(from) + (Color.green(to) - Color.green(from)) * f);
+        int b = (int) (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f);
+        return Color.argb(a, r, g, b);
     }
 
     private LinearLayout navItem(int iconRes, String text) {
@@ -3441,9 +3797,13 @@ public class MainActivity extends Activity {
                     : getString(R.string.updates_up_to_date));
         }
         long last = prefs.getLong("lastUpdateCheck", 0);
-        // A release already known to be newer is looked up again at once: its
-        // details are what the banner and the card need.
-        if (!knownNewer && System.currentTimeMillis() - last < 15L * 60 * 1000) return;
+        // A release already known to be newer is looked up at once when its
+        // details are not in memory yet: the banner and card need them.
+        if (knownNewer && pendingUpdate == null) {
+            checkForUpdates(false);
+            return;
+        }
+        if (System.currentTimeMillis() - last < 15L * 60 * 1000) return;
         checkForUpdates(false);
     }
 
@@ -3513,6 +3873,15 @@ public class MainActivity extends Activity {
     private void downloadUpdate() {
         final UpdateChecker.Release release = pendingUpdate;
         if (release == null || updateDownloading) return;
+        // Ask for the one permission Android does not let an app grant itself
+        // before spending data on the download; the return from that setting
+        // starts the download by itself.
+        if (!canInstallUpdates()) {
+            pendingUpdateDownload = true;
+            askInstallPermission();
+            return;
+        }
+        pendingUpdateDownload = false;
         updateDownloading = true;
         setUpdateValue(getString(R.string.updates_downloading, 0));
         Toast.makeText(this, R.string.update_downloading, Toast.LENGTH_SHORT).show();
@@ -3559,10 +3928,17 @@ public class MainActivity extends Activity {
 
     /** Explains the one permission Android does not let an app grant itself. */
     private void askInstallPermission() {
-        showCard(getString(R.string.update_permission_title),
+        Dialog permissionDialog = showCard(getString(R.string.update_permission_title),
                 getString(R.string.update_permission_body),
                 getString(R.string.update_permission_open), this::openInstallPermission,
-                getString(R.string.update_permission_later), null);
+                getString(R.string.update_permission_later), this::clearPendingUpdatePermission);
+        permissionDialog.setOnCancelListener(d -> clearPendingUpdatePermission());
+    }
+
+    /** The user closed the permission card without opening the setting. */
+    private void clearPendingUpdatePermission() {
+        pendingUpdateDownload = false;
+        pendingInstall = null;
     }
 
     private void openInstallPermission() {
@@ -3571,7 +3947,9 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName())));
         } catch (Exception e) {
-            Toast.makeText(this, R.string.update_install_failed, Toast.LENGTH_LONG).show();
+            clearPendingUpdatePermission();
+            Toast.makeText(this, R.string.update_permission_no_settings,
+                    Toast.LENGTH_LONG).show();
         }
     }
 
@@ -4677,6 +5055,12 @@ public class MainActivity extends Activity {
     }
 
     private void beginStart() {
+        beginStart(false);
+    }
+
+    /** {@code quick} skips the pre-recording countdown for the slide gesture. */
+    private void beginStart(boolean quick) {
+        quickStartPending = quick;
         // A locked orientation only works with the "modify system settings"
         // grant; offer it here instead of silently recording unlocked.
         if (!"auto".equals(orientation) && !RotationLock.usable(this)) {
@@ -4755,6 +5139,7 @@ public class MainActivity extends Activity {
             status(R.string.status_allow_capture, MUTED);
         } catch (Exception e) {
             projectionRequested = false;
+            quickStartPending = false;
             status(R.string.status_capture_unavailable, RED);
         }
     }
@@ -4846,18 +5231,22 @@ public class MainActivity extends Activity {
         if (requestCode != REQ_PROJECTION) return;
         projectionRequested = false;
         if (resultCode != RESULT_OK || data == null) {
+            quickStartPending = false;
             status(R.string.status_capture_denied, MUTED);
             return;
         }
 
         dialogShown = false;
         sawRecording = false;
+        boolean skipCountdown = quickStartPending;
+        quickStartPending = false;
 
         Intent intent = new Intent(this, RecorderService.class)
                 .setAction(RecorderService.ACTION_START)
                 .putExtra(RecorderService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(RecorderService.EXTRA_DATA, data)
-                .putExtra(RecorderService.EXTRA_AUDIO, audioSource);
+                .putExtra(RecorderService.EXTRA_AUDIO, audioSource)
+                .putExtra(RecorderService.EXTRA_SKIP_COUNTDOWN, skipCountdown);
         try {
             startRecorderService(intent);
             uiStartPending = true;

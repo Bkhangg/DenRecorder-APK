@@ -4,11 +4,12 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.animation.ValueAnimator;
-import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 
 /**
  * iOS-style switch with the shadcn palette: a pill track and a round thumb
@@ -37,7 +38,12 @@ final class ShadcnSwitch extends View {
 
     private boolean checked;
     private float progress;
+    /** Thumb stretch while it travels (0 at rest, peaks mid-slide). */
+    private float motion;
+    /** Soft press feedback while a finger is on the switch. */
+    private float press;
     private ValueAnimator animator;
+    private ValueAnimator pressAnimator;
     private OnCheckedChangeListener listener;
 
     ShadcnSwitch(Context context, boolean lightTheme) {
@@ -86,28 +92,76 @@ final class ShadcnSwitch extends View {
     void setChecked(boolean value, boolean animate) {
         if (checked == value && animator == null) {
             progress = value ? 1f : 0f;
+            motion = 0f;
             invalidate();
             return;
         }
         checked = value;
-        float target = value ? 1f : 0f;
+        final float start = progress;
+        final float target = value ? 1f : 0f;
         if (animator != null) {
-            animator.cancel();
+            ValueAnimator old = animator;
             animator = null;
+            old.cancel();
         }
         if (!animate) {
             progress = target;
+            motion = 0f;
             invalidate();
             return;
         }
-        animator = ValueAnimator.ofFloat(progress, target);
-        animator.setDuration(190L);
-        animator.setInterpolator(new DecelerateInterpolator());
+        animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(240L);
+        // A gentle ease-out curve, with the thumb stretching a little mid-slide
+        // so the flip feels fluid instead of mechanical.
+        animator.setInterpolator(new PathInterpolator(0.22f, 0.8f, 0.28f, 1f));
         animator.addUpdateListener(a -> {
-            progress = (float) a.getAnimatedValue();
+            float f = (float) a.getAnimatedValue();
+            progress = start + (target - start) * f;
+            motion = (float) Math.sin(Math.PI * f);
             invalidate();
         });
+        animator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (animator != animation) return;
+                animator = null;
+                progress = target;
+                motion = 0f;
+                invalidate();
+            }
+        });
         animator.start();
+    }
+
+    private void animatePress(float target) {
+        if (pressAnimator != null) {
+            pressAnimator.cancel();
+            pressAnimator = null;
+        }
+        pressAnimator = ValueAnimator.ofFloat(press, target);
+        pressAnimator.setDuration(target > press ? 90L : 170L);
+        pressAnimator.addUpdateListener(a -> {
+            press = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        pressAnimator.start();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                animatePress(1f);
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                animatePress(0f);
+                break;
+            default:
+                break;
+        }
+        return super.onTouchEvent(event);
     }
 
     @Override
@@ -148,14 +202,19 @@ final class ShadcnSwitch extends View {
         float rightX = w - inset - thumbRadius;
         float cx = leftX + (rightX - leftX) * progress;
         float cy = top + h / 2f;
+        // While the thumb slides it stretches sideways, and a press makes it
+        // swell a touch; both settle back to the plain round thumb.
+        float halfW = thumbRadius * (1f + 0.20f * motion) * (1f + 0.05f * press);
+        float halfH = thumbRadius * (1f + 0.03f * press);
+        rect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
 
         // Soft little shadow below the thumb.
         shadowPaint.setShadowLayer(dp(2, density),
                 0f, dp(1, density), 0x33000000);
         thumbPaint.setColor(blend(thumbOff, thumbOn, progress));
-        canvas.drawCircle(cx, cy, thumbRadius, shadowPaint);
+        canvas.drawRoundRect(rect, halfH, halfH, shadowPaint);
         shadowPaint.clearShadowLayer();
-        canvas.drawCircle(cx, cy, thumbRadius, thumbPaint);
+        canvas.drawRoundRect(rect, halfH, halfH, thumbPaint);
     }
 
     private static int blend(int from, int to, float fraction) {
@@ -191,6 +250,10 @@ final class ShadcnSwitch extends View {
         if (animator != null) {
             animator.cancel();
             animator = null;
+        }
+        if (pressAnimator != null) {
+            pressAnimator.cancel();
+            pressAnimator = null;
         }
         super.onDetachedFromWindow();
     }

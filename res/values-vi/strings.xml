@@ -6,6 +6,9 @@
     <string name="nav_recordings">Bản ghi</string>
     <string name="nav_settings">Cài đặt</string>
     <string name="settings_title">Cài đặt</string>
+    <string name="quick_slide_hint">Kéo sang phải để quay</string>
+    <string name="quick_slide_armed">Thả ra để quay ngay</string>
+    <string name="quick_slide_short">Kéo xa hơn sang phải để quay</string>
 
     <string name="section_capture">CHẤT LƯỢNG QUAY</string>
     <string name="section_audio">ÂM THANH</string>
@@ -80,7 +83,7 @@
     <string name="row_storage">Lưu vào</string>
     <string name="row_version">Phiên bản</string>
     <string name="row_updates">Cập nhật</string>
-    <string name="hint_updates">Mỗi lần mở app, DenRecorder hỏi GitHub xem có bản mới không rồi tải và cài ngay trong app; Android sẽ hỏi một lần trước khi cài.</string>
+    <string name="hint_updates">DenRecorder tự kiểm tra bản mới trên GitHub khi mở và trong lúc dùng app. Bản cập nhật được tải và cài ngay tại đây; Android sẽ hỏi một lần trước khi cài.</string>
     <string name="updates_checking">Đang kiểm tra…</string>
     <string name="updates_up_to_date">Bản mới nhất</string>
     <string name="updates_available">Có %1$s</string>
@@ -103,6 +106,7 @@
     <string name="update_permission_body">Android chỉ cho app tự cài bản cập nhật khi đã bật \u201cCài đặt ứng dụng không rõ nguồn gốc\u201d cho app đó. Bạn bật cho DenRecorder rồi quay lại: bản cập nhật tự chạy tiếp.</string>
     <string name="update_permission_open">Mở cài đặt</string>
     <string name="update_permission_later">Để sau</string>
+    <string name="update_permission_no_settings">Điện thoại không có màn hình \u201cCài đặt ứng dụng không rõ nguồn gốc\u201d; hãy bật quyền này cho DenRecorder trong Cài đặt Android.</string>
     <string name="action_ok">OK</string>
 
     <string name="row_orientation">Hướng màn hình</string>
@@ -184,6 +188,15 @@
     <string name="overlay_hide">Ẩn công cụ vẽ</string>
     <string name="overlay_stop_draw">Dừng vẽ</string>
     <string name="overlay_color">Màu vẽ</string>
+    <string name="overlay_show_colors">Hiện bảng màu</string>
+    <string name="overlay_hide_colors">Ẩn bảng màu</string>
+    <string name="overlay_more">Thêm công cụ</string>
+    <string name="overlay_custom_color">Màu tuỳ chọn</string>
+    <string name="overlay_color_title">Chọn màu</string>
+    <string name="overlay_stroke_thin">Nét mảnh</string>
+    <string name="overlay_stroke_medium">Nét vừa</string>
+    <string name="overlay_stroke_thick">Nét đậm</string>
+    <string name="overlay_done">Xong</string>
     <string name="action_pause">Tạm dừng</string>
     <string name="action_resume">Tiếp tục</string>
     <string name="notification_paused">Đã tạm dừng</string>
@@ -315,7 +328,8 @@
     <string name="trim_title">Cắt bản ghi này</string>
     <string name="trim_from">Từ: %1$s</string>
     <string name="trim_to">Đến: %1$s</string>
-    <string name="trim_hint">Kéo hai tay nắm để chọn đoạn giữ lại; chạm lên dải phim để xem khung hình và bấm phát để nghe thử. Bản gốc giữ nguyên. Đoạn cắt bắt đầu từ khung hình khoá gần nhất nên có thể dài hơn tối đa một giây.</string>
+    <string name="trim_hint">Kéo hai tay nắm để chọn đoạn giữ lại; chạm lên dải phim để xem khung hình và bấm phát để nghe thử. Chụm hoặc chạm đúp vào khung xem trước, hay bấm nút zoom, để phóng to rồi kéo xem xung quanh. Bản gốc giữ nguyên. Đoạn cắt bắt đầu từ khung hình khoá gần nhất nên có thể dài hơn tối đa một giây.</string>
+    <string name="trim_zoom">Phóng to xem trước</string>
     <string name="trim_save">Lưu đoạn cắt</string>
     <string name="trim_working">Đang cắt…</string>
     <string name="trim_done">Đã lưu %1$s</string>
