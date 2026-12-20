@@ -22,6 +22,7 @@ final class ShadcnSwitch extends View {
     }
 
     private final boolean lightTheme;
+    private final float density;
     private final float trackHeight;
     private final float thumbSize;
     private final float inset;
@@ -42,7 +43,9 @@ final class ShadcnSwitch extends View {
     ShadcnSwitch(Context context, boolean lightTheme) {
         super(context);
         this.lightTheme = lightTheme;
-        float density = context.getResources().getDisplayMetrics().density;
+        float scale = context.getSharedPreferences(LocaleHelper.PREFS, Context.MODE_PRIVATE)
+                .getInt("uiScalePercent", 100) / 100f;
+        density = context.getResources().getDisplayMetrics().density * scale;
         trackHeight = dp(28, density);
         thumbSize = dp(24, density);
         inset = dp(2, density);
@@ -118,10 +121,10 @@ final class ShadcnSwitch extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int width = (int) Math.ceil(dp(48, getResources().getDisplayMetrics().density));
+        int width = (int) Math.ceil(dp(48, density));
         int height = (int) Math.ceil(trackHeight);
         // Keep a comfortable touch target around the 48 x 28 track.
-        int minTouch = (int) Math.ceil(dp(48, getResources().getDisplayMetrics().density));
+        int minTouch = (int) Math.ceil(dp(48, density));
         setMeasuredDimension(
                 resolveSize(Math.max(width, getSuggestedMinimumWidth()), widthMeasureSpec),
                 resolveSize(Math.max(height, Math.min(minTouch, height)), heightMeasureSpec));
@@ -147,8 +150,8 @@ final class ShadcnSwitch extends View {
         float cy = top + h / 2f;
 
         // Soft little shadow below the thumb.
-        shadowPaint.setShadowLayer(dp(2, getResources().getDisplayMetrics().density),
-                0f, dp(1, getResources().getDisplayMetrics().density), 0x33000000);
+        shadowPaint.setShadowLayer(dp(2, density),
+                0f, dp(1, density), 0x33000000);
         thumbPaint.setColor(blend(thumbOff, thumbOn, progress));
         canvas.drawCircle(cx, cy, thumbRadius, shadowPaint);
         shadowPaint.clearShadowLayer();

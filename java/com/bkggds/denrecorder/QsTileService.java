@@ -40,7 +40,21 @@ public class QsTileService extends TileService {
     @Override
     public void onTileAdded() {
         super.onTileAdded();
+        rememberTile(true);
         updateTile();
+    }
+
+    @Override
+    public void onTileRemoved() {
+        super.onTileRemoved();
+        rememberTile(false);
+    }
+
+    private void rememberTile(boolean added) {
+        try {
+            getSharedPreferences(LocaleHelper.PREFS, MODE_PRIVATE)
+                    .edit().putBoolean("tileAdded", added).apply();
+        } catch (Exception ignored) { }
     }
 
     @Override

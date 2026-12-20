@@ -409,4 +409,19 @@
     <string name="value_countdown_sec">%1$d giây</string>
     <string name="countdown_title">Bắt đầu quay sau</string>
     <string name="countdown_toast">Bắt đầu quay sau %1$d…</string>
+    <!-- Cỡ giao diện và các hàng quyền -->
+    <string name="row_ui_scale">Cỡ giao diện</string>
+    <string name="title_ui_scale">Cỡ giao diện</string>
+    <string name="value_ui_scale">%1$d%%</string>
+    <string name="hint_ui_scale">Thu phóng toàn bộ giao diện: chữ, nút và khoảng cách.</string>
+    <string name="row_mic_permission">Quyền micrô</string>
+    <string name="row_notification_permission">Quyền thông báo</string>
+    <string name="row_overlay_permission">Hiển thị trên ứng dụng khác</string>
+    <string name="row_write_settings_permission">Sửa cài đặt hệ thống</string>
+    <string name="permission_granted">Đã cấp ✓</string>
+    <string name="permission_not_granted">Chưa cấp</string>
+    <string name="status_permission_already">Quyền này đã được cấp</string>
+    <string name="status_permission_granted">Đã cấp quyền</string>
+    <string name="status_permission_denied">Chưa cấp — hãy bật trong cài đặt hệ thống</string>
+    <string name="status_tile_already">Nút đã có trong Trung tâm điều khiển</string>
 </resources>

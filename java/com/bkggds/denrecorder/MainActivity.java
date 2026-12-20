@@ -3,6 +3,7 @@ package com.bkggds.denrecorder;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.NotificationManager;
 import android.app.StatusBarManager;
 import android.animation.ValueAnimator;
 import android.content.ComponentName;
@@ -78,6 +79,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FOLDER = 1005;
     private static final int REQ_SHIZUKU = 1006;
     private static final int REQ_REGION_OVERLAY = 1012;
+    private static final int REQ_ROW_PERMISSIONS = 1013;
 
     /** Every file DenRecorder writes starts with this name. */
     private static final String SCREEN_RECORDING_PREFIX = "DenRecorder_";
@@ -135,6 +137,12 @@ public class MainActivity extends Activity {
     private LinearLayout recordingsPageList;
     private boolean settingsRevealed;
     private boolean recordingsRevealed;
+    /** Settings hint shown for each option row: tapping the row folds it in or out. */
+    private final java.util.Map<View, Runnable> hintToggles =
+            new java.util.WeakHashMap<>();
+    /** Rows whose background is currently highlighted as granted. */
+    private final java.util.Map<View, Boolean> rowHighlights =
+            new java.util.WeakHashMap<>();
 
     private TextView heroTitle;
     private TextView heroBody;
@@ -158,6 +166,11 @@ public class MainActivity extends Activity {
     private TextView tileValueView;
     private TextView languageValueView;
     private TextView themeValueView;
+    private TextView uiScaleValueView;
+    private TextView micPermissionValueView;
+    private TextView notificationsPermissionValueView;
+    private TextView overlayPermissionValueView;
+    private TextView writeSettingsPermissionValueView;
     private ShadcnSwitch islandSwitch;
     private TextView islandModeValueView;
     private TextView shizukuValueView;
@@ -230,6 +243,9 @@ public class MainActivity extends Activity {
     private boolean drawOverlay = true;
     private int drawSize = 1;
     private boolean drawAutoHide;
+    /** Interface scale: all spacing and text sizes use this percentage. */
+    private int uiScalePercent = 100;
+    private float uiScale = 1f;
     private TextView drawSizeValueView;
     private TextView drawModeValueView;
     /** What turning the display off does: "stop" or "resume" when it is back. */
@@ -354,6 +370,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(LocaleHelper.PREFS, MODE_PRIVATE);
+        uiScalePercent = Math.max(70, Math.min(130, prefs.getInt("uiScalePercent", 100)));
+        uiScale = uiScalePercent / 100f;
         ShizukuBridge.addPermissionListener(shizukuPermissionListener);
         try {
             android.content.IntentFilter filter =
@@ -433,9 +451,18 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration configuration) {
         super.onConfigurationChanged(configuration);
         // Rotation can change the screen width, cutouts and where the
-        // navigation bar sits; refresh the responsive spacing right away.
+        // navigation bar sits; refresh the responsive spacing right away and
+        // once more after the new layout pass.
+        applyInsetSpacing();
         updateLayoutMetrics();
-        if (rootView != null) rootView.requestApplyInsets();
+        if (rootView != null) {
+            rootView.requestApplyInsets();
+            rootView.post(() -> {
+                applyInsetSpacing();
+                updateLayoutMetrics();
+                if (navBar != null) updateNavIndicator(screen, false);
+            });
+        }
         if (!"auto".equals(prefs.getString("theme", "auto"))) return;
         boolean wasLight = lightTheme;
         if (wasLight != systemIsLight()) recreate();
@@ -448,6 +475,7 @@ public class MainActivity extends Activity {
         handler.post(poll);
         updateBatteryValue();
         updateShizukuValue();
+        updateAccessValues();
         // Keep the phone's own rotation at hand, so a game that turns the
         // screen sideways can be undone when the recording ends.
         RotationLock.rememberUserLock(this);
@@ -691,42 +719,62 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
     }
 
+    /** True when the app window is currently wider than it is tall. */
+    private boolean isLandscapeNow() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.widthPixels > dm.heightPixels;
+    }
+
     /** Applies system bar and cutout insets so both orientations stay balanced. */
     private void applyWindowInsets(int left, int top, int right, int bottom) {
-        if (left == insetLeft && top == insetTop && right == insetRight
-                && bottom == insetBottom && navBar != null) {
-            updateLayoutMetrics();
-            return;
-        }
         insetLeft = Math.max(0, left);
         insetTop = Math.max(0, top);
         insetRight = Math.max(0, right);
         insetBottom = Math.max(0, bottom);
-        if (topDock != null) topDock.setPadding(insetLeft, 0, insetRight, 0);
-        if (topBar != null) {
-            topBar.setPadding(dp(10), dp(8) + insetTop, dp(10), dp(6));
-        }
-        if (contentArea != null) contentArea.setPadding(insetLeft, 0, insetRight, 0);
-        int bottomPad = dp(140) + insetBottom;
-        if (homeScroll != null) {
-            homeScroll.setPadding(0, dp(6), 0, bottomPad);
-            settingsScroll.setPadding(0, dp(6), 0, bottomPad);
-            recordingsScroll.setPadding(0, dp(6), 0, bottomPad);
-        }
-        if (navDock != null) {
-            // The wrap has 16dp of transparent shadow room under the pill, so
-            // the dock leaves the rest of the 30dp gap (raised a touch).
-            navDock.setPadding(insetLeft, 0, insetRight, Math.max(0, dp(30) + insetBottom - dp(16)));
-        }
+        applyInsetSpacing();
         updateLayoutMetrics();
     }
 
-    /** Caps content to a comfortable column in landscape and on wide screens. */
+    /** Re-applies spacing that depends on the orientation and system insets. */
+    private void applyInsetSpacing() {
+        boolean landscape = isLandscapeNow();
+        if (topDock != null) topDock.setPadding(insetLeft, 0, insetRight, 0);
+        if (topBar != null) {
+            int padTop = landscape ? dp(4) : dp(8);
+            int padBottom = landscape ? dp(4) : dp(6);
+            topBar.setPadding(dp(10), padTop + insetTop, dp(10), padBottom);
+        }
+        if (contentArea != null) contentArea.setPadding(insetLeft, 0, insetRight, 0);
+        int bottomPad = dp(landscape ? 100 : 140) + insetBottom;
+        int topPad = dp(landscape ? 2 : 6);
+        if (homeScroll != null) {
+            homeScroll.setPadding(0, topPad, 0, bottomPad);
+        }
+        if (settingsScroll != null) {
+            settingsScroll.setPadding(0, topPad, 0, bottomPad);
+        }
+        if (recordingsScroll != null) {
+            recordingsScroll.setPadding(0, topPad, 0, bottomPad);
+        }
+        if (navDock != null) {
+            // The wrap has 16dp of transparent shadow room under the pill, so
+            // the dock leaves the rest of the gap (smaller in landscape).
+            int gap = dp(landscape ? 16 : 30);
+            navDock.setPadding(insetLeft, 0, insetRight, Math.max(0, gap + insetBottom - dp(16)));
+        }
+    }
+
+    /** Caps content to a comfortable column and widens it on landscape screens. */
     private void updateLayoutMetrics() {
-        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenWidth = dm.widthPixels;
+        int screenHeight = dm.heightPixels;
+        boolean landscape = screenWidth > screenHeight;
         int safeWidth = Math.max(dp(200), screenWidth - insetLeft - insetRight);
-        int contentWidth = Math.min(dp(600), Math.max(dp(200), safeWidth - dp(40)));
-        int topWidth = Math.min(safeWidth, contentWidth + dp(20));
+        int maxContent = dp(landscape ? 840 : 600);
+        int sideMargin = dp(landscape ? 24 : 40);
+        int contentWidth = Math.min(maxContent, Math.max(dp(200), safeWidth - sideMargin));
+        int topWidth = Math.min(safeWidth, contentWidth + dp(landscape ? 0 : 20));
         if (topBar != null) {
             ViewGroup.LayoutParams raw = topBar.getLayoutParams();
             if (raw instanceof FrameLayout.LayoutParams) {
@@ -741,7 +789,7 @@ public class MainActivity extends Activity {
         setCenteredWidth(settingsWrap, contentWidth);
         setCenteredWidth(recordingsWrap, contentWidth);
         if (navBar != null) {
-            int navWidth = Math.min(dp(360), Math.max(dp(220), safeWidth - dp(24)));
+            int navWidth = Math.min(dp(landscape ? 420 : 360), Math.max(dp(220), safeWidth - dp(24)));
             ViewGroup.LayoutParams raw = navBar.getLayoutParams();
             if (raw instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
@@ -915,6 +963,11 @@ public class MainActivity extends Activity {
         themeValueView = addRow(generalCard, R.drawable.ic_theme, R.string.row_theme,
                 "", true, this::chooseTheme);
         divider(generalCard);
+        uiScaleValueView = addRow(generalCard, R.drawable.ic_rect, R.string.row_ui_scale,
+                "", true, this::chooseUiScale);
+        divider(generalCard);
+        addHint(generalCard, R.string.hint_ui_scale);
+        divider(generalCard);
         storageValueView = addRow(generalCard, R.drawable.ic_folder, R.string.row_storage,
                 saveFolder(), true, this::chooseSaveFolder);
         divider(generalCard);
@@ -933,6 +986,21 @@ public class MainActivity extends Activity {
         divider(generalCard);
         tileValueView = addRow(generalCard, R.drawable.ic_tile, R.string.row_tile,
                 "", true, this::requestTile);
+        divider(generalCard);
+        micPermissionValueView = addRow(generalCard, R.drawable.ic_mic,
+                R.string.row_mic_permission, "", true, this::requestMicPermissionRow);
+        divider(generalCard);
+        notificationsPermissionValueView = addRow(generalCard, R.drawable.ic_info,
+                R.string.row_notification_permission, "", true,
+                this::requestNotificationPermissionRow);
+        divider(generalCard);
+        overlayPermissionValueView = addRow(generalCard, R.drawable.ic_pen,
+                R.string.row_overlay_permission, "", true,
+                this::requestOverlayPermissionFromRow);
+        divider(generalCard);
+        writeSettingsPermissionValueView = addRow(generalCard, R.drawable.ic_screen,
+                R.string.row_write_settings_permission, "", true,
+                this::requestWriteSettingsFromRow);
 
         // Capture: picture shape first, then sound-related timing, codec and
         // the on/off game-priority switch last.
@@ -1100,7 +1168,7 @@ public class MainActivity extends Activity {
         recordingsSearchField.setText(recSearch);
         recordingsSearchField.setTextColor(TEXT);
         recordingsSearchField.setHintTextColor(FAINT);
-        recordingsSearchField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        recordingsSearchField.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
         recordingsSearchField.setSingleLine(true);
         recordingsSearchField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         recordingsSearchField.setBackground(round(CARD, 12, BORDER));
@@ -1938,7 +2006,7 @@ public class MainActivity extends Activity {
         final android.widget.CheckBox deleteBox = new android.widget.CheckBox(this);
         deleteBox.setText(getString(R.string.trim_delete_original));
         deleteBox.setTextColor(MUTED);
-        deleteBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        deleteBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13));
         deleteBox.setButtonTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
         deleteBox.setOnCheckedChangeListener((button, checked) -> deleteOriginal[0] = checked);
         content.addView(deleteBox, lp(MATCH, WRAP, 0, 12, 0, 0));
@@ -2130,7 +2198,7 @@ public class MainActivity extends Activity {
         input.setHint(getString(R.string.rename_hint));
         input.setTextColor(TEXT);
         input.setHintTextColor(FAINT);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15));
         input.setBackground(round(NAV_ACTIVE, 10, BORDER));
         input.setPadding(dp(14), dp(12), dp(14), dp(12));
         input.setSingleLine(true);
@@ -2333,6 +2401,7 @@ public class MainActivity extends Activity {
             updateShizukuValue();
             updateLanguageValue();
             updateThemeValue();
+            updateUiScaleValue();
             updateIslandValue();
             updateStorageValue();
             updateOrientationValue();
@@ -2340,6 +2409,7 @@ public class MainActivity extends Activity {
             updateDrawSizeValue();
             updateDrawModeValue();
             updateScreenOffValue();
+            updateAccessValues();
         } else if (index == 2) {
             loadRecordings();
         }
@@ -2369,6 +2439,10 @@ public class MainActivity extends Activity {
                 .translationX(0f)
                 .setDuration(240)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> {
+                    view.setAlpha(1f);
+                    view.setTranslationX(0f);
+                })
                 .start();
     }
 
@@ -2386,6 +2460,10 @@ public class MainActivity extends Activity {
                     .setStartDelay(i * (long) stepMs)
                     .setDuration(260)
                     .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        child.setAlpha(1f);
+                        child.setTranslationY(0f);
+                    })
                     .start();
         }
     }
@@ -2633,7 +2711,10 @@ public class MainActivity extends Activity {
         if (onClick != null) {
             row.setClickable(true);
             row.setFocusable(true);
-            row.setOnClickListener(v -> onClick.run());
+            row.setOnClickListener(v -> {
+                toggleHintForRow(v);
+                onClick.run();
+            });
         }
 
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
@@ -2668,7 +2749,10 @@ public class MainActivity extends Activity {
 
         row.setClickable(true);
         row.setFocusable(true);
-        row.setOnClickListener(v -> toggle.performClick());
+        row.setOnClickListener(v -> {
+            toggleHintForRow(v);
+            toggle.performClick();
+        });
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
         return toggle;
     }
@@ -2679,12 +2763,46 @@ public class MainActivity extends Activity {
         parent.addView(line, lp(MATCH, 1, 0, 0, 0, 0));
     }
 
-    /** A small muted line inside a card, under the row it belongs to. */
+    /** Folds or unfolds the note that belongs to an option row. */
+    private void toggleHintForRow(View row) {
+        Runnable toggle = hintToggles.get(row);
+        if (toggle != null) toggle.run();
+    }
+
+    /**
+     * A muted note inside a card, under the option row it belongs to. Tapping
+     * the option row or the note folds it away, and tapping the row again
+     * brings it back.
+     */
     private void addHint(LinearLayout parent, int textRes) {
-        TextView view = label(getString(textRes), 12, FAINT, false);
+        final TextView view = label(getString(textRes), 12, FAINT, false);
         view.setLineSpacing(dp(3), 1f);
-        view.setPadding(0, dp(10), 0, dp(12));
+        view.setPadding(dp(4), dp(10), dp(4), dp(12));
+        view.setClickable(true);
+        view.setFocusable(true);
         parent.addView(view, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        LinearLayout owner = null;
+        for (int i = parent.getChildCount() - 2; i >= 0; i--) {
+            View child = parent.getChildAt(i);
+            if (child instanceof LinearLayout) {
+                owner = (LinearLayout) child;
+                break;
+            }
+        }
+        final boolean[] expanded = {view.getVisibility() == View.VISIBLE};
+        final Runnable toggle = () -> {
+            expanded[0] = !expanded[0];
+            try {
+                android.transition.AutoTransition transition =
+                        new android.transition.AutoTransition();
+                transition.setDuration(180);
+                android.transition.TransitionManager.beginDelayedTransition(parent, transition);
+            } catch (Exception ignored) { }
+            view.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
+        };
+        view.setOnClickListener(v -> toggle.run());
+        if (owner != null) hintToggles.put(owner, toggle);
     }
 
     private TextView sectionLabel(int textRes) {
@@ -2696,7 +2814,7 @@ public class MainActivity extends Activity {
     private TextView label(CharSequence text, float size, int color, boolean bold) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(size));
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
         return view;
@@ -2705,6 +2823,11 @@ public class MainActivity extends Activity {
     /** Start and stop keep the same button, with the icon that fits it. */
     private void setMainButton(boolean recording) {
         if (mainButton == null) return;
+        // A reveal animation or a theme/rotation rebuild can leave the button
+        // transparent; it is the main control and must always be visible.
+        mainButton.setAlpha(1f);
+        mainButton.setTranslationY(0f);
+        mainButton.setVisibility(View.VISIBLE);
         boolean changed = mainButton.isSelected() != recording;
         mainButton.setSelected(recording);
         int background = recording ? RED : PRIMARY;
@@ -2714,6 +2837,7 @@ public class MainActivity extends Activity {
         mainLabel.setTextColor(foreground);
         mainIcon.setImageResource(recording ? R.drawable.ic_stop : R.drawable.ic_record);
         mainIcon.setColorFilter(foreground);
+        mainIcon.setAlpha(1f);
         if (!changed) return;
         // Start and stop get a short pulse, so the switch is felt as well as seen.
         mainButton.animate().cancel();
@@ -2745,6 +2869,10 @@ public class MainActivity extends Activity {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     v.animate().cancel();
+                    // A tap during the screen-in reveal cancels that animation;
+                    // make sure the button itself never stays transparent.
+                    v.setAlpha(1f);
+                    v.setTranslationY(0f);
                     v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(65)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator())
                             .start();
@@ -2758,6 +2886,8 @@ public class MainActivity extends Activity {
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     v.animate().cancel();
+                    v.setAlpha(1f);
+                    v.setTranslationY(0f);
                     v.animate().scaleX(1f).scaleY(1f).setDuration(190)
                             .setInterpolator(new android.view.animation.OvershootInterpolator(1.5f))
                             .start();
@@ -2803,7 +2933,11 @@ public class MainActivity extends Activity {
     }
 
     private int dp(float value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+        return (int) (value * uiScale * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private float sp(float value) {
+        return value * uiScale;
     }
 
     // ---------- Values ----------
@@ -2939,11 +3073,209 @@ public class MainActivity extends Activity {
         setValue(languageValueView, LocaleHelper.nativeName(language));
     }
 
+    private void chooseUiScale() {
+        final int[] values = {70, 80, 90, 100, 110, 120, 130};
+        final String[] names = new String[values.length];
+        int checked = 3;
+        for (int i = 0; i < values.length; i++) {
+            names[i] = getString(R.string.value_ui_scale, values[i]);
+            if (values[i] == uiScalePercent) checked = i;
+        }
+        showChoices(getString(R.string.title_ui_scale), names, checked, which -> {
+            if (values[which] == uiScalePercent) return;
+            prefs.edit().putInt("uiScalePercent", values[which])
+                    .putBoolean("openSettingsNext", true).apply();
+            recreate();
+        });
+    }
+
+    private void updateUiScaleValue() {
+        if (uiScaleValueView == null) return;
+        setValue(uiScaleValueView, getString(R.string.value_ui_scale, uiScalePercent));
+    }
+
+    /** Reads the real Quick Settings tile list instead of trusting a cached flag. */
+    private boolean isTileAdded() {
+        boolean readable = false;
+        try {
+            String pkg = getPackageName();
+            for (String key : new String[]{"sysui_qs_tiles", "qs_tiles", "expanded_qs_tiles"}) {
+                String value = Settings.Secure.getString(getContentResolver(), key);
+                if (value == null) continue;
+                readable = true;
+                if (value.contains(pkg) && value.contains("QsTileService")) return true;
+            }
+        } catch (Exception ignored) { }
+        if (readable) return false;
+        return prefs.getBoolean("tileAdded", false);
+    }
+
     private void updateTileValue() {
         if (tileValueView == null) return;
-        setValue(tileValueView, getString(prefs.getBoolean("tileAdded", false)
+        boolean added = isTileAdded();
+        if (prefs.getBoolean("tileAdded", false) != added) {
+            prefs.edit().putBoolean("tileAdded", added).apply();
+        }
+        setValue(tileValueView, getString(added
                 ? R.string.value_tile_added
                 : R.string.value_tile_missing));
+        setRowHighlight(tileValueView, added);
+    }
+
+    // ---------- Permissions ----------
+
+    private boolean notificationsEnabled() {
+        try {
+            NotificationManager nm =
+                    (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return true;
+            if (Build.VERSION.SDK_INT >= 24) return nm.areNotificationsEnabled();
+            return true;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private void refreshPermissionViews() {
+        boolean mic = hasPermission(Manifest.permission.RECORD_AUDIO);
+        boolean notify = notificationsEnabled();
+        boolean overlay = DrawOverlayService.canDraw(this);
+        boolean write = RotationLock.canWrite(this);
+        if (micPermissionValueView != null) {
+            setValue(micPermissionValueView, getString(mic
+                    ? R.string.permission_granted : R.string.permission_not_granted));
+            setRowHighlight(micPermissionValueView, mic);
+        }
+        if (notificationsPermissionValueView != null) {
+            setValue(notificationsPermissionValueView, getString(notify
+                    ? R.string.permission_granted : R.string.permission_not_granted));
+            setRowHighlight(notificationsPermissionValueView, notify);
+        }
+        if (overlayPermissionValueView != null) {
+            setValue(overlayPermissionValueView, getString(overlay
+                    ? R.string.permission_granted : R.string.permission_not_granted));
+            setRowHighlight(overlayPermissionValueView, overlay);
+        }
+        if (writeSettingsPermissionValueView != null) {
+            setValue(writeSettingsPermissionValueView, getString(write
+                    ? R.string.permission_granted : R.string.permission_not_granted));
+            setRowHighlight(writeSettingsPermissionValueView, write);
+        }
+    }
+
+    /** Refreshes every permission row and highlight, granted ones stand out. */
+    private void updateAccessValues() {
+        updateBatteryValue();
+        updateTileValue();
+        updateShizukuValue();
+        updateOrientationValue();
+        refreshPermissionViews();
+    }
+
+    private void requestMicPermissionRow() {
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            feedback(R.string.status_permission_already, MUTED);
+            return;
+        }
+        boolean askedBefore = prefs.getBoolean("micAsked", false);
+        if (askedBefore && !shouldShowRequestPermissionRationale(
+                Manifest.permission.RECORD_AUDIO)) {
+            // Android stopped showing the dialog after a permanent denial;
+            // the app's system settings page is where it can be turned on.
+            openAppDetailsSettings();
+            return;
+        }
+        prefs.edit().putBoolean("micAsked", true).apply();
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                REQ_ROW_PERMISSIONS);
+    }
+
+    private void requestNotificationPermissionRow() {
+        if (notificationsEnabled()) {
+            feedback(R.string.status_permission_already, MUTED);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            boolean askedBefore = prefs.getBoolean("notifyAsked", false);
+            if (!askedBefore || shouldShowRequestPermissionRationale(
+                    Manifest.permission.POST_NOTIFICATIONS)) {
+                prefs.edit().putBoolean("notifyAsked", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQ_ROW_PERMISSIONS);
+                return;
+            }
+        }
+        openNotificationSettings();
+    }
+
+    private void openAppDetailsSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            feedback(R.string.status_permission_denied, MUTED);
+        }
+    }
+
+    private void openNotificationSettings() {
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= 26) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName()));
+            }
+            startActivity(intent);
+        } catch (Exception e) {
+            feedback(R.string.status_permission_denied, MUTED);
+        }
+    }
+
+    private void requestOverlayPermissionFromRow() {
+        if (DrawOverlayService.canDraw(this)) {
+            feedback(R.string.status_permission_already, MUTED);
+            return;
+        }
+        requestOverlayPermission(REQ_OVERLAY);
+    }
+
+    private void requestWriteSettingsFromRow() {
+        if (RotationLock.canWrite(this)) {
+            feedback(R.string.status_permission_already, MUTED);
+            return;
+        }
+        requestRotationPermission();
+    }
+
+    /** Green overlay and green value for a row whose permission is granted. */
+    private void setRowHighlight(TextView valueView, boolean on) {
+        if (valueView == null) return;
+        android.view.ViewParent parent = valueView.getParent();
+        if (!(parent instanceof ViewGroup)) return;
+        ViewGroup row = (ViewGroup) parent;
+        Boolean was = rowHighlights.get(row);
+        if (was != null && was == on) return;
+        rowHighlights.put(row, on);
+        if (on) {
+            row.setBackground(round(lightTheme ? 0x1F16A34A : 0x2922C55E, 10, 0));
+            int padH = dp(8);
+            int padV = dp(12);
+            row.setPadding(padH, padV, padH, padV);
+            valueView.setTextColor(GREEN);
+            if (row.getChildCount() > 0 && row.getChildAt(0) instanceof ImageView) {
+                ((ImageView) row.getChildAt(0)).setColorFilter(GREEN);
+            }
+        } else {
+            row.setBackground(null);
+            row.setPadding(0, dp(14), 0, dp(14));
+            valueView.setTextColor(MUTED);
+            if (row.getChildCount() > 0 && row.getChildAt(0) instanceof ImageView) {
+                ((ImageView) row.getChildAt(0)).setColorFilter(MUTED);
+            }
+        }
     }
 
     // ---------- Shizuku status ----------
@@ -2957,6 +3289,7 @@ public class MainActivity extends Activity {
         else if (!ShizukuBridge.allowed()) res = R.string.shizuku_no_permission;
         else res = R.string.shizuku_connected;
         setValue(shizukuValueView, getString(res));
+        setRowHighlight(shizukuValueView, ShizukuBridge.allowed());
     }
 
     private void openShizukuStatus() {
@@ -3287,7 +3620,7 @@ public class MainActivity extends Activity {
             Button primaryButton = new Button(this);
             primaryButton.setAllCaps(false);
             primaryButton.setText(primaryText);
-            primaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            primaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15));
             primaryButton.setTypeface(Typeface.DEFAULT_BOLD);
             primaryButton.setStateListAnimator(null);
             styleButton(primaryButton, PRIMARY);
@@ -3302,7 +3635,7 @@ public class MainActivity extends Activity {
             Button secondaryButton = new Button(this);
             secondaryButton.setAllCaps(false);
             secondaryButton.setText(secondaryText);
-            secondaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            secondaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
             secondaryButton.setStateListAnimator(null);
             secondaryButton.setBackground(round(0x00000000, 12, 0));
             secondaryButton.setTextColor(MUTED);
@@ -3359,7 +3692,7 @@ public class MainActivity extends Activity {
         Button primaryButton = new Button(this);
         primaryButton.setAllCaps(false);
         primaryButton.setText(primaryText);
-        primaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        primaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15));
         primaryButton.setTypeface(Typeface.DEFAULT_BOLD);
         primaryButton.setStateListAnimator(null);
         styleButton(primaryButton, PRIMARY);
@@ -3372,7 +3705,7 @@ public class MainActivity extends Activity {
             Button secondaryButton = new Button(this);
             secondaryButton.setAllCaps(false);
             secondaryButton.setText(secondaryText);
-            secondaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            secondaryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
             secondaryButton.setStateListAnimator(null);
             secondaryButton.setBackground(round(0x00000000, 12, 0));
             secondaryButton.setTextColor(MUTED);
@@ -3460,7 +3793,7 @@ public class MainActivity extends Activity {
         Button cancel = new Button(this);
         cancel.setAllCaps(false);
         cancel.setText(getString(R.string.dialog_cancel));
-        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
         cancel.setStateListAnimator(null);
         cancel.setBackground(round(0x00000000, 12, 0));
         cancel.setTextColor(MUTED);
@@ -3506,6 +3839,10 @@ public class MainActivity extends Activity {
     }
 
     private void setupTile() {
+        if (isTileAdded()) {
+            updateTileValue();
+            return;
+        }
         showCard(getString(R.string.setup_tile_title),
                 getString(R.string.setup_tile_body),
                 getString(R.string.setup_tile_add),
@@ -3528,9 +3865,9 @@ public class MainActivity extends Activity {
 
     private void updateBatteryValue() {
         if (batteryValueView == null) return;
-        setValue(batteryValueView, getString(batteryUnrestricted()
-                ? R.string.battery_on
-                : R.string.battery_off));
+        boolean on = batteryUnrestricted();
+        setValue(batteryValueView, getString(on ? R.string.battery_on : R.string.battery_off));
+        setRowHighlight(batteryValueView, on);
     }
 
     private void requestBatteryExemption() {
@@ -3555,8 +3892,15 @@ public class MainActivity extends Activity {
     }
 
     private void requestTile() {
+        // Check the phone's real tile list first: if the tile is already there
+        // there is nothing to add; if it went missing, ask for it again.
+        if (isTileAdded()) {
+            updateTileValue();
+            feedback(R.string.status_tile_already, MUTED);
+            return;
+        }
         if (Build.VERSION.SDK_INT < 24) {
-            status(R.string.status_tile_failed, MUTED);
+            feedback(R.string.status_tile_failed, MUTED);
             return;
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -3573,7 +3917,7 @@ public class MainActivity extends Activity {
                                     || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED;
                             prefs.edit().putBoolean("tileAdded", ok).apply();
                             updateTileValue();
-                            status(ok ? R.string.status_tile_added : R.string.status_tile_failed,
+                            feedback(ok ? R.string.status_tile_added : R.string.status_tile_failed,
                                     ok ? GREEN : MUTED);
                         });
                 return;
@@ -3581,7 +3925,7 @@ public class MainActivity extends Activity {
         }
         prefs.edit().putBoolean("tileAdded", false).apply();
         updateTileValue();
-        status(R.string.status_tile_failed, MUTED);
+        feedback(R.string.status_tile_failed, MUTED);
     }
 
     /** A whole-screen recording or just a chosen part of the screen. */
@@ -3631,7 +3975,10 @@ public class MainActivity extends Activity {
 
     private void updateRegionValue() {
         if (regionValueView == null) return;
-        if (perfMode || !prefs.getBoolean("regionOn", false)) {
+        boolean active = !perfMode && prefs.getBoolean("regionOn", false);
+        boolean granted = active && DrawOverlayService.canDraw(this);
+        setRowHighlight(regionValueView, granted);
+        if (!active) {
             setValue(regionValueView, getString(R.string.value_region_full));
             return;
         }
@@ -3760,7 +4107,7 @@ public class MainActivity extends Activity {
         input.setHint(getString(R.string.folder_input_hint));
         input.setTextColor(TEXT);
         input.setHintTextColor(FAINT);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15));
         input.setBackground(round(NAV_ACTIVE, 10, BORDER));
         input.setPadding(dp(14), dp(12), dp(14), dp(12));
         input.setSingleLine(true);
@@ -3850,6 +4197,7 @@ public class MainActivity extends Activity {
                 : "landscape".equals(orientation) ? R.string.orientation_landscape
                 : R.string.orientation_auto;
         setValue(orientationValueView, getString(res));
+        setRowHighlight(orientationValueView, RotationLock.canWrite(this));
     }
 
     // ---------- Drawing on screen ----------
@@ -4354,6 +4702,18 @@ public class MainActivity extends Activity {
             queryRecordings();
             return;
         }
+        if (requestCode == REQ_ROW_PERMISSIONS) {
+            refreshPermissionViews();
+            boolean granted = grantResults != null && grantResults.length > 0;
+            if (grantResults != null) {
+                for (int result : grantResults) {
+                    if (result != PackageManager.PERMISSION_GRANTED) granted = false;
+                }
+            }
+            feedback(granted ? R.string.status_permission_granted
+                    : R.string.status_permission_denied, granted ? GREEN : MUTED);
+            return;
+        }
         if (requestCode != REQ_PERMISSIONS || !pendingStart) return;
         pendingStart = false;
 
@@ -4376,6 +4736,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_REGION_OVERLAY) {
+            refreshPermissionViews();
             if (pendingRegionPick) {
                 pendingRegionPick = false;
                 if (RegionPickerService.canDraw(this)) {
@@ -4388,6 +4749,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQ_OVERLAY) {
+            refreshPermissionViews();
             updateDrawValue();
             status(DrawOverlayService.canDraw(this)
                     ? R.string.draw_permission_on
@@ -4408,6 +4770,7 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_WRITE_SETTINGS) {
             updateOrientationValue();
+            refreshPermissionViews();
             status(RotationLock.canWrite(this)
                     ? R.string.orientation_permission_on
                     : R.string.orientation_permission_off, MUTED);
@@ -4438,6 +4801,16 @@ public class MainActivity extends Activity {
             handler.postDelayed(poll, 200);
         } catch (Exception e) {
             status(getString(R.string.status_start_failed, String.valueOf(e.getMessage())), RED);
+        }
+    }
+
+    /** Status line plus a toast when the status line is on another tab. */
+    private void feedback(int res, int color) {
+        status(res, color);
+        if (screen != 0) {
+            try {
+                Toast.makeText(this, res, Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) { }
         }
     }
 
