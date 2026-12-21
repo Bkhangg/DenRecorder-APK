@@ -230,6 +230,10 @@
     <string name="audio_none">No audio</string>
 
     <string name="start_recording">Start recording</string>
+    <string name="record_one_app">Record one app</string>
+    <string name="record_one_app_title">Android 14 needed</string>
+    <string name="record_one_app_body">Sharing a single app uses Android\'s screen-share picker, which is available from Android 14. On this phone, use Recorded area to capture just part of the screen.</string>
+    <string name="status_choose_app_share">Choose \u201cA single app\u201d, then pick the app to record…</string>
     <string name="stop_recording">Stop recording</string>
     <string name="hero_ready_title">Ready to record</string>
     <string name="hero_ready_body">The whole screen, with sound.</string>
@@ -436,6 +440,8 @@
     <string name="row_notification_permission">Notification permission</string>
     <string name="row_overlay_permission">Display over other apps</string>
     <string name="permission_granted">Granted ✓</string>
+    <string name="permission_badge_all">Granted</string>
+    <string name="permission_badge_count">%1$d/%2$d</string>
     <string name="permission_not_granted">Not granted</string>
     <string name="status_permission_already">This permission is already granted</string>
     <string name="status_permission_granted">Permission granted</string>

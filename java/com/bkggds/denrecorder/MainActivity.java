@@ -41,7 +41,10 @@ import android.util.DisplayMetrics;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -156,6 +159,8 @@ public class MainActivity extends Activity {
     private LinearLayout permissionsCard;
     private LinearLayout permissionsBody;
     private ImageView permissionsArrow;
+    private ImageView permissionsIcon;
+    private TextView permissionsBadge;
     private boolean permissionsExpanded;
     /** Settings hint shown for each option row: tapping the row folds it in or out. */
     private final java.util.Map<View, Runnable> hintToggles =
@@ -163,8 +168,11 @@ public class MainActivity extends Activity {
 
     private TextView heroTitle;
     private TextView heroBody;
+    private LinearLayout heroCard;
+    private LinearLayout heroTitleRow;
     private TextView statusView;
     private LinearLayout mainButton;
+    private LinearLayout appShareButton;
     private ImageView mainIcon;
     private TextView mainLabel;
 
@@ -239,9 +247,23 @@ public class MainActivity extends Activity {
     private View navIndicator;
     private ValueAnimator navIndicatorAnim;
     private boolean navIndicatorReady;
-    private int navIndicatorScreen = -1;
-    private int navIndicatorTargetX = -1;
-    private int navIndicatorTargetW = -1;
+    /** Continuous pill position across the three tabs: 0 Record, 1 Recordings, 2 Settings. */
+    private float navSlotPos;
+    /** Horizontal page slide between the three screens, driven by taps and swipes. */
+    private ValueAnimator pagerAnim;
+    private boolean pagerSettling;
+    private boolean pagerDragging;
+    private float pagerDownX;
+    private float pagerDownY;
+    private float pagerWidth;
+    private int pagerDir;
+    private int pagerNeighborScreen = -1;
+    private int pagerTouchSlop;
+    private VelocityTracker pagerVelocity;
+    private View pagerDragView;
+    private View pagerNeighborView;
+    /** True when the next capture prompt should let Android share a single app. */
+    private boolean appShareRequest;
 
     private Object backCallback;
 
@@ -495,6 +517,7 @@ public class MainActivity extends Activity {
             rootView.post(() -> {
                 applyInsetSpacing();
                 updateLayoutMetrics();
+                abortPagerMotion();
                 if (navBar != null) updateNavIndicator(screen, false);
             });
         }
@@ -663,8 +686,8 @@ public class MainActivity extends Activity {
         titleParams.setMargins(dp(8), 0, 0, 0);
         topBar.addView(screenTitle, titleParams);
 
-        // Screens
-        contentArea = new FrameLayout(this);
+        // Screens live in a pager that follows horizontal swipes.
+        contentArea = new PagerArea(this);
         column.addView(contentArea, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         homeScroll = new ScrollView(this);
@@ -745,8 +768,12 @@ public class MainActivity extends Activity {
         nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (navIndicator == null) return;
             // Never interrupt a running slide because a layout pass happened.
-            boolean animating = navIndicatorAnim != null && navIndicatorAnim.isRunning();
-            if (!animating) updateNavIndicator(screen, false);
+            boolean animating = (navIndicatorAnim != null && navIndicatorAnim.isRunning())
+                    || (pagerAnim != null && pagerAnim.isRunning()) || pagerDragging;
+            if (!animating) {
+                navSlotPos = slotForScreen(screen);
+                placeNavIndicator(navSlotPos);
+            }
         });
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -918,12 +945,14 @@ public class MainActivity extends Activity {
         homeList = list;
 
         LinearLayout hero = card();
+        heroCard = hero;
         hero.setPadding(dp(20), dp(20), dp(20), dp(20));
         list.addView(hero, lp(MATCH, WRAP, 0, 8, 0, 0));
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        heroTitleRow = titleRow;
         hero.addView(titleRow, lp(MATCH, WRAP, 0, 0, 0, 0));
 
         recordingDot = new View(this);
@@ -999,6 +1028,27 @@ public class MainActivity extends Activity {
         mainButtonPressEffect(mainButton);
         list.addView(mainButton, lp(MATCH, dp(54), 0, 16, 0, 0));
 
+        // Secondary action: Android's single-app share picker (Android 14+).
+        appShareButton = new LinearLayout(this);
+        appShareButton.setOrientation(LinearLayout.HORIZONTAL);
+        appShareButton.setGravity(Gravity.CENTER);
+        appShareButton.setBackground(round(CARD, 14, BORDER));
+        appShareButton.setElevation(dp(1));
+        appShareButton.setClickable(true);
+        appShareButton.setFocusable(true);
+        ImageView appShareIcon = new ImageView(this);
+        appShareIcon.setImageResource(R.drawable.ic_app_window);
+        appShareIcon.setColorFilter(MUTED);
+        appShareButton.addView(appShareIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView appShareLabel = label(getString(R.string.record_one_app), 14, TEXT, true);
+        LinearLayout.LayoutParams appShareLabelParams =
+                new LinearLayout.LayoutParams(WRAP, WRAP);
+        appShareLabelParams.setMargins(dp(10), 0, 0, 0);
+        appShareButton.addView(appShareLabel, appShareLabelParams);
+        appShareButton.setOnClickListener(v -> recordOneApp());
+        pressEffect(appShareButton);
+        list.addView(appShareButton, lp(MATCH, dp(46), 0, 12, 0, 0));
+
         TextView hint = label(getString(R.string.hint_home), 12, FAINT, false);
         hint.setLineSpacing(dp(3), 1f);
         list.addView(hint, lp(MATCH, WRAP, 0, 18, 0, 0));
@@ -1055,15 +1105,20 @@ public class MainActivity extends Activity {
         permissionHeader.setPadding(0, dp(14), 0, dp(14));
         permissionHeader.setClickable(true);
         permissionHeader.setFocusable(true);
-        ImageView permissionIcon = new ImageView(this);
-        permissionIcon.setImageResource(R.drawable.ic_check);
-        permissionIcon.setColorFilter(MUTED);
+        permissionsIcon = new ImageView(this);
+        permissionsIcon.setImageResource(R.drawable.ic_check);
+        permissionsIcon.setColorFilter(MUTED);
         LinearLayout.LayoutParams permissionIconParams =
                 new LinearLayout.LayoutParams(dp(18), dp(18));
         permissionIconParams.setMargins(0, 0, dp(12), 0);
-        permissionHeader.addView(permissionIcon, permissionIconParams);
+        permissionHeader.addView(permissionsIcon, permissionIconParams);
         TextView permissionTitle = label(getString(R.string.section_permissions), 14, TEXT, true);
         permissionHeader.addView(permissionTitle, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        permissionsBadge = label("", 11, MUTED, false);
+        permissionsBadge.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        badgeParams.setMargins(0, 0, dp(8), 0);
+        permissionHeader.addView(permissionsBadge, badgeParams);
         permissionsArrow = new ImageView(this);
         permissionsArrow.setImageResource(R.drawable.ic_collapse);
         permissionsArrow.setColorFilter(FAINT);
@@ -2529,26 +2584,91 @@ public class MainActivity extends Activity {
     }
 
     private void showScreen(int index) {
+        abortPagerMotion();
         int previousScreen = screen;
+        if (index == previousScreen) {
+            refreshScreenChrome(index);
+            pulseNavIndicator();
+            return;
+        }
+        ensureScreenBuilt(index);
+        int previousSlot = slotForScreen(previousScreen);
+        int targetSlot = slotForScreen(index);
+        int dir = targetSlot > previousSlot ? 1 : -1;
+        View oldView = screenView(previousScreen);
+        View newView = screenView(index);
+        int width = newView != null && newView.getWidth() > 0 ? newView.getWidth()
+                : (oldView != null ? oldView.getWidth() : 0);
         screen = index;
-        // The two other screens are built on their first visit.
-        if (index == 1 && settingsList == null) buildSettings();
-        else if (index == 2 && recordingsPageList == null) buildRecordings();
-        homeScroll.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        settingsScroll.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        recordingsScroll.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        cancelNavAnim();
+        resetScreenViews();
+        if (width <= 0 || oldView == null || newView == null) {
+            showOnlyScreenView(index);
+            refreshScreenChrome(index);
+            navSlotPos = targetSlot;
+            placeNavIndicator(targetSlot);
+            return;
+        }
+        // Both pages are visible for the slide: the new one follows the tab
+        // side and the old one drifts a little the other way.
+        oldView.setVisibility(View.VISIBLE);
+        newView.setVisibility(View.VISIBLE);
+        newView.bringToFront();
+        oldView.setAlpha(1f);
+        oldView.setTranslationX(0f);
+        newView.setAlpha(1f);
+        newView.setTranslationX(dir * width);
+        refreshScreenChrome(index);
+        final View fOld = oldView;
+        final View fNew = newView;
+        final float startSlot = navIndicatorReady ? navSlotPos : previousSlot;
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(340L);
+        anim.setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0.85f, 0.25f, 1f));
+        anim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            fNew.setTranslationX(dir * width * (1f - f));
+            fOld.setTranslationX(-dir * width * 0.35f * f);
+            fOld.setAlpha(1f - 0.35f * f);
+            navSlotPos = startSlot + (targetSlot - startSlot) * f;
+            placeNavIndicator(navSlotPos);
+        });
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (pagerAnim != animation) return;
+                pagerAnim = null;
+                pagerSettling = false;
+                fOld.setVisibility(View.GONE);
+                fOld.setAlpha(1f);
+                fOld.setTranslationX(0f);
+                fNew.setVisibility(View.VISIBLE);
+                fNew.setAlpha(1f);
+                fNew.setTranslationX(0f);
+                navSlotPos = targetSlot;
+                placeNavIndicator(targetSlot);
+            }
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                if (pagerAnim == animation) pagerAnim = null;
+            }
+        });
+        pagerAnim = anim;
+        pagerSettling = true;
+        anim.start();
+    }
+
+    /** Updates the title, tabs and data of a screen without animating it. */
+    private void refreshScreenChrome(int index) {
         int title = index == 0 ? R.string.app_name
                 : index == 1 ? R.string.settings_title : R.string.nav_recordings;
-        screenTitle.setText(title);
-        backButton.setVisibility(index == 0 ? View.GONE : View.VISIBLE);
+        if (screenTitle != null) screenTitle.setText(title);
+        if (backButton != null) {
+            backButton.setVisibility(index == 0 ? View.GONE : View.VISIBLE);
+        }
         styleNavItem(navRecord, navRecordIcon, navRecordLabel, index == 0);
         styleNavItem(navRecordings, navRecordingsIcon, navRecordingsLabel, index == 2);
         styleNavItem(navSettings, navSettingsIcon, navSettingsLabel, index == 1);
-        updateNavIndicator(index, previousScreen != index);
-        animateScreenIn(index == 0 ? homeScroll : index == 1 ? settingsScroll : recordingsScroll,
-                previousScreen, index);
-        // Settings and the recordings are built at start, so they get their
-        // rise-in the first time they are actually opened.
         if (index == 1 && !settingsRevealed) {
             settingsRevealed = true;
             revealChildren(settingsList, 32);
@@ -2580,35 +2700,89 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Navigation order: Record, Settings, Recordings. */
-    private int navOrder(int which) {
-        return which == 0 ? 0 : which == 1 ? 1 : 2;
+    private void ensureScreenBuilt(int index) {
+        if (index == 1 && settingsList == null) buildSettings();
+        else if (index == 2 && recordingsPageList == null) buildRecordings();
     }
 
-    /**
-     * Every screen switch slides in from the side the tab sits on, together
-     * with the pill sliding underneath. The same tab tapped again gets a
-     * gentle nudge so the tap always answers visibly.
-     */
-    private void animateScreenIn(final View view, int previousScreen, int index) {
-        if (view == null) return;
-        view.animate().cancel();
-        view.setAlpha(0f);
-        view.setTranslationY(0f);
-        boolean same = previousScreen == index;
-        float offset = same ? 0f
-                : dp(26) * (navOrder(index) >= navOrder(previousScreen) ? 1f : -1f);
-        view.setTranslationX(offset);
-        view.animate()
-                .alpha(1f)
-                .translationX(0f)
-                .setDuration(240)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                .withEndAction(() -> {
-                    view.setAlpha(1f);
-                    view.setTranslationX(0f);
-                })
-                .start();
+    private View screenView(int index) {
+        return index == 0 ? homeScroll : index == 1 ? settingsScroll : recordingsScroll;
+    }
+
+    /** Nav bar order left to right: Record, Recordings, Settings. */
+    private int slotForScreen(int index) {
+        return index == 0 ? 0 : index == 2 ? 1 : 2;
+    }
+
+    private int screenForSlot(int slot) {
+        return slot == 0 ? 0 : slot == 1 ? 2 : 1;
+    }
+
+    private View navItemForSlot(int slot) {
+        return slot == 0 ? navRecord : slot == 1 ? navRecordings : navSettings;
+    }
+
+    private void showOnlyScreenView(int index) {
+        View current = screenView(index);
+        if (homeScroll != null) {
+            homeScroll.setVisibility(current == homeScroll ? View.VISIBLE : View.GONE);
+        }
+        if (settingsScroll != null) {
+            settingsScroll.setVisibility(current == settingsScroll ? View.VISIBLE : View.GONE);
+        }
+        if (recordingsScroll != null) {
+            recordingsScroll.setVisibility(current == recordingsScroll ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void resetScreenViews() {
+        for (View view : new View[]{homeScroll, settingsScroll, recordingsScroll}) {
+            if (view == null) continue;
+            view.animate().cancel();
+            view.setAlpha(1f);
+            view.setTranslationX(0f);
+        }
+    }
+
+    private void cancelPagerAnim() {
+        if (pagerAnim != null) {
+            ValueAnimator old = pagerAnim;
+            pagerAnim = null;
+            old.cancel();
+        }
+        pagerSettling = false;
+    }
+
+    private void cancelNavAnim() {
+        if (navIndicatorAnim != null) {
+            ValueAnimator old = navIndicatorAnim;
+            navIndicatorAnim = null;
+            old.cancel();
+        }
+    }
+
+    private void abortPagerMotion() {
+        boolean hadMotion = pagerAnim != null || pagerSettling || pagerDragging
+                || pagerDragView != null || pagerNeighborView != null;
+        cancelPagerAnim();
+        pagerDragging = false;
+        pagerDragView = null;
+        pagerNeighborView = null;
+        pagerNeighborScreen = -1;
+        if (pagerVelocity != null) {
+            pagerVelocity.recycle();
+            pagerVelocity = null;
+        }
+        if (hadMotion) {
+            resetScreenViews();
+            showOnlyScreenView(screen);
+            if (navIndicator != null) {
+                navIndicator.setScaleX(1f);
+                navIndicator.setScaleY(1f);
+            }
+            navSlotPos = slotForScreen(screen);
+            placeNavIndicator(navSlotPos);
+        }
     }
 
     /** Parts of a screen rise in one after another, like a short cascade. */
@@ -2668,99 +2842,67 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Places the pill at a continuous tab position so it follows a swipe. */
+    private void placeNavIndicator(float slotPos) {
+        if (navIndicator == null) return;
+        if (slotPos < 0f) slotPos = 0f;
+        if (slotPos > 2f) slotPos = 2f;
+        navSlotPos = slotPos;
+        int s0 = Math.min(2, (int) Math.floor(slotPos));
+        int s1 = Math.min(2, s0 + 1);
+        float f = Math.max(0f, Math.min(1f, slotPos - s0));
+        View a = navItemForSlot(s0);
+        View b = navItemForSlot(s1);
+        if (a == null || b == null || a.getWidth() <= 0 || b.getWidth() <= 0
+                || a.getHeight() <= 0) {
+            // Not measured yet: the nav layout listener places it after layout.
+            return;
+        }
+        float x = a.getLeft() + (b.getLeft() - a.getLeft()) * f;
+        float w = a.getWidth() + (b.getWidth() - a.getWidth()) * f;
+        int iw = Math.max(1, Math.round(w));
+        int top = a.getTop();
+        int ih = a.getHeight();
+        ViewGroup.LayoutParams raw = navIndicator.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+        boolean changed = false;
+        if (lp.width != iw) { lp.width = iw; changed = true; }
+        if (lp.height != ih) { lp.height = ih; changed = true; }
+        if (lp.topMargin != top) { lp.topMargin = top; changed = true; }
+        if (changed) navIndicator.setLayoutParams(lp);
+        navIndicator.setTranslationX(x);
+        navIndicatorReady = true;
+    }
+
     /** Slides the active pill behind the picked navigation item. */
     private void updateNavIndicator(int index, boolean animate) {
         if (navIndicator == null) return;
-        final View target = index == 0 ? navRecord
-                : index == 1 ? navSettings : navRecordings;
-        if (target == null) return;
-        if (target.getWidth() <= 0) {
-            // First show: the bar has not been measured yet.
-            navIndicator.post(() -> {
-                if (navIndicator != null) updateNavIndicator(screen, false);
-            });
+        float target = slotForScreen(index);
+        cancelNavAnim();
+        if (!animate || !navIndicatorReady) {
+            placeNavIndicator(target);
             return;
         }
-        final float targetX = target.getLeft();
-        final int targetWidth = target.getWidth();
-        final int targetTop = target.getTop();
-        final int targetHeight = target.getHeight();
-        ViewGroup.LayoutParams raw = navIndicator.getLayoutParams();
-        if (!(raw instanceof FrameLayout.LayoutParams)) return;
-        final FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
-        if (lp.topMargin != targetTop || lp.height != targetHeight) {
-            lp.topMargin = targetTop;
-            lp.height = targetHeight;
-            navIndicator.setLayoutParams(lp);
-        }
-        final int currentWidth = navIndicator.getWidth() > 0
-                ? navIndicator.getWidth()
-                : (lp.width > 0 ? lp.width : targetWidth);
-        final float startX = navIndicator.getTranslationX();
-        if (navIndicatorAnim != null) {
-            // Clear the field before cancelling, so the old animation's end
-            // callback does not snap the pill back to its previous target.
-            ValueAnimator old = navIndicatorAnim;
-            navIndicatorAnim = null;
-            old.cancel();
-        }
-        final boolean canAnimate = animate && navIndicatorReady && currentWidth > 0;
-        if (!canAnimate) {
-            navIndicator.setTranslationX(targetX);
-            if (lp.width != targetWidth) {
-                lp.width = targetWidth;
-                navIndicator.setLayoutParams(lp);
-            }
-            navIndicatorReady = true;
-            navIndicatorScreen = index;
-            navIndicatorTargetX = Math.round(targetX);
-            navIndicatorTargetW = targetWidth;
+        if (Math.abs(navSlotPos - target) < 0.001f) {
+            pulseNavIndicator();
             return;
         }
-        if (startX == targetX && currentWidth == targetWidth && navIndicatorScreen == index) {
-            // Same tab tapped again: a small pulse keeps the tap responsive.
-            navIndicator.animate().cancel();
-            navIndicator.setScaleX(1f);
-            navIndicator.setScaleY(1f);
-            navIndicator.animate()
-                    .scaleX(1.04f).scaleY(1.04f).setDuration(90)
-                    .withEndAction(() -> navIndicator.animate()
-                            .scaleX(1f).scaleY(1f).setDuration(150).start())
-                    .start();
-            return;
-        }
-        navIndicatorScreen = index;
-        navIndicatorTargetX = Math.round(targetX);
-        navIndicatorTargetW = targetWidth;
-        final float dx = targetX - startX;
-        final int dw = targetWidth - currentWidth;
+        final float start = navSlotPos;
         ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
         anim.setDuration(300L);
         anim.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 0.9f, 0.3f, 1f));
         anim.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();
-            navIndicator.setTranslationX(startX + dx * f);
-            int w = Math.round(currentWidth + dw * f);
-            if (w < 1) w = 1;
-            if (lp.width != w) {
-                lp.width = w;
-                navIndicator.setLayoutParams(lp);
-            }
+            placeNavIndicator(start + (target - start) * f);
         });
         anim.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(android.animation.Animator animation) {
-                // A replaced animation must not touch the pill anymore.
                 if (navIndicatorAnim != animation) return;
                 navIndicatorAnim = null;
-                if (navIndicator == null) return;
-                navIndicator.setTranslationX(targetX);
-                if (lp.width != targetWidth) {
-                    lp.width = targetWidth;
-                    navIndicator.setLayoutParams(lp);
-                }
+                placeNavIndicator(target);
             }
-
             @Override
             public void onAnimationCancel(android.animation.Animator animation) {
                 if (navIndicatorAnim == animation) navIndicatorAnim = null;
@@ -2768,6 +2910,230 @@ public class MainActivity extends Activity {
         });
         navIndicatorAnim = anim;
         anim.start();
+    }
+
+    private void pulseNavIndicator() {
+        if (navIndicator == null) return;
+        navIndicator.animate().cancel();
+        navIndicator.setScaleX(1f);
+        navIndicator.setScaleY(1f);
+        navIndicator.animate()
+                .scaleX(1.04f).scaleY(1.04f).setDuration(90)
+                .withEndAction(() -> {
+                    if (navIndicator != null) {
+                        navIndicator.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
+                    }
+                })
+                .start();
+    }
+
+    // ---------- Swipe between the three screens ----------
+
+    private boolean pagerInterceptTouch(MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (pagerVelocity != null) {
+                    pagerVelocity.recycle();
+                    pagerVelocity = null;
+                }
+                pagerDownX = ev.getX();
+                pagerDownY = ev.getY();
+                pagerDragging = false;
+                pagerVelocity = VelocityTracker.obtain();
+                pagerVelocity.addMovement(ev);
+                return false;
+            case MotionEvent.ACTION_MOVE: {
+                if (pagerDragging) return true;
+                if (pagerAnim != null && pagerAnim.isRunning()) return false;
+                float dx = ev.getX() - pagerDownX;
+                float dy = ev.getY() - pagerDownY;
+                if (pagerTouchSlop <= 0) {
+                    pagerTouchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+                }
+                if (Math.abs(dx) > pagerTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                    int curSlot = slotForScreen(screen);
+                    int dir = dx < 0 ? 1 : -1;
+                    int neighborSlot = curSlot + dir;
+                    if (neighborSlot >= 0 && neighborSlot <= 2 && startPagerDrag(dir, dx)) {
+                        pagerDragging = true;
+                        if (pagerVelocity != null) pagerVelocity.addMovement(ev);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (pagerVelocity != null) {
+                    pagerVelocity.recycle();
+                    pagerVelocity = null;
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private boolean startPagerDrag(int dir, float dx) {
+        int curSlot = slotForScreen(screen);
+        int neighborSlot = curSlot + dir;
+        if (neighborSlot < 0 || neighborSlot > 2) return false;
+        int targetScreen = screenForSlot(neighborSlot);
+        ensureScreenBuilt(targetScreen);
+        View cur = screenView(screen);
+        View next = screenView(targetScreen);
+        if (cur == null || next == null) return false;
+        int width = cur.getWidth();
+        if (width <= 0 && contentArea != null) width = contentArea.getWidth();
+        if (width <= 0) return false;
+        cancelPagerAnim();
+        cancelNavAnim();
+        resetScreenViews();
+        for (View view : new View[]{homeScroll, settingsScroll, recordingsScroll}) {
+            if (view != null && view != cur && view != next) view.setVisibility(View.GONE);
+        }
+        pagerDir = dir;
+        pagerWidth = width;
+        pagerNeighborScreen = targetScreen;
+        pagerDragView = cur;
+        pagerNeighborView = next;
+        cur.setVisibility(View.VISIBLE);
+        next.setVisibility(View.VISIBLE);
+        next.bringToFront();
+        cur.setTranslationX(0f);
+        next.setTranslationX(dir * width);
+        applyPagerDrag(dx);
+        return true;
+    }
+
+    private void applyPagerDrag(float dx) {
+        if (pagerDragView == null || pagerNeighborView == null || pagerWidth <= 0) return;
+        float w = pagerWidth;
+        if (pagerDir > 0) dx = Math.max(-w, Math.min(0f, dx));
+        else dx = Math.max(0f, Math.min(w, dx));
+        pagerDragView.setTranslationX(dx);
+        pagerNeighborView.setTranslationX(dx + pagerDir * w);
+        float slotPos = slotForScreen(screen) - dx / w;
+        placeNavIndicator(slotPos);
+    }
+
+    private boolean pagerHandleTouch(MotionEvent ev) {
+        if (!pagerDragging) return false;
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE:
+                if (pagerVelocity != null) pagerVelocity.addMovement(ev);
+                applyPagerDrag(ev.getX() - pagerDownX);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                boolean cancelled = ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                float dx = ev.getX() - pagerDownX;
+                float vx = 0f;
+                if (pagerVelocity != null) {
+                    pagerVelocity.addMovement(ev);
+                    pagerVelocity.computeCurrentVelocity(1000);
+                    vx = pagerVelocity.getXVelocity();
+                    pagerVelocity.recycle();
+                    pagerVelocity = null;
+                }
+                settlePager(cancelled, dx, vx);
+                return true;
+            }
+            default:
+                return true;
+        }
+    }
+
+    private void settlePager(boolean cancelled, float dx, float vx) {
+        if (pagerDragView == null || pagerNeighborView == null || pagerWidth <= 0) {
+            pagerDragging = false;
+            pagerDragView = null;
+            pagerNeighborView = null;
+            pagerNeighborScreen = -1;
+            return;
+        }
+        pagerDragging = false;
+        final int curSlot = slotForScreen(screen);
+        final float w = pagerWidth;
+        float dxClamped;
+        if (pagerDir > 0) dxClamped = Math.max(-w, Math.min(0f, dx));
+        else dxClamped = Math.max(0f, Math.min(w, dx));
+        float absDx = Math.abs(dxClamped);
+        boolean fling = !cancelled && Math.abs(vx) > dp(360)
+                && Math.signum(vx) == Math.signum(dxClamped)
+                && absDx > w * 0.06f;
+        final boolean commit = !cancelled && pagerNeighborScreen >= 0
+                && (absDx > w * 0.27f || fling);
+        final int targetScreen = commit ? pagerNeighborScreen : screen;
+        final float startCur = pagerDragView.getTranslationX();
+        final float startNext = pagerNeighborView.getTranslationX();
+        final float finalCur = commit ? -pagerDir * w : 0f;
+        final float finalNext = commit ? 0f : pagerDir * w;
+        final float startSlot = curSlot - startCur / w;
+        final float finalSlot = commit ? slotForScreen(targetScreen) : curSlot;
+        final View curView = pagerDragView;
+        final View nextView = pagerNeighborView;
+        float remaining = Math.abs(finalCur - startCur) / w;
+        long duration = (long) Math.max(170, Math.min(340, 170 + 190 * remaining));
+        cancelPagerAnim();
+        cancelNavAnim();
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(duration);
+        anim.setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0.85f, 0.25f, 1f));
+        anim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            curView.setTranslationX(startCur + (finalCur - startCur) * f);
+            nextView.setTranslationX(startNext + (finalNext - startNext) * f);
+            navSlotPos = startSlot + (finalSlot - startSlot) * f;
+            placeNavIndicator(navSlotPos);
+        });
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (pagerAnim != animation) return;
+                pagerAnim = null;
+                pagerSettling = false;
+                curView.setAlpha(1f);
+                curView.setTranslationX(0f);
+                nextView.setAlpha(1f);
+                nextView.setTranslationX(0f);
+                navSlotPos = finalSlot;
+                placeNavIndicator(finalSlot);
+                if (commit) {
+                    curView.setVisibility(View.GONE);
+                    nextView.setVisibility(View.VISIBLE);
+                    screen = targetScreen;
+                    refreshScreenChrome(targetScreen);
+                } else {
+                    nextView.setVisibility(View.GONE);
+                    curView.setVisibility(View.VISIBLE);
+                }
+                pagerDragView = null;
+                pagerNeighborView = null;
+                pagerNeighborScreen = -1;
+            }
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                if (pagerAnim == animation) pagerAnim = null;
+            }
+        });
+        pagerAnim = anim;
+        pagerSettling = true;
+        anim.start();
+    }
+
+    private final class PagerArea extends FrameLayout {
+        PagerArea(Context context) { super(context); }
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (pagerInterceptTouch(ev)) return true;
+            return super.onInterceptTouchEvent(ev);
+        }
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (pagerHandleTouch(ev)) return true;
+            return super.onTouchEvent(ev);
+        }
     }
 
     private void styleNavItem(LinearLayout item, ImageView icon, TextView label, boolean active) {
@@ -3303,13 +3669,29 @@ public class MainActivity extends Activity {
         mainIcon.setColorFilter(foreground);
         mainIcon.setAlpha(1f);
         if (!changed) return;
-        // Start and stop get a short pulse, so the switch is felt as well as seen.
         mainButton.animate().cancel();
-        mainButton.setScaleX(0.96f);
-        mainButton.setScaleY(0.96f);
-        mainButton.animate().scaleX(1f).scaleY(1f).setDuration(210)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(1.7f))
-                .start();
+        int buttonHeight = mainButton.getHeight();
+        if (buttonHeight > 0 && mainButton.isLaidOut()) {
+            // The new state drops in from above like a little box.
+            mainButton.setTranslationY(-buttonHeight * 0.7f);
+            mainButton.setAlpha(0f);
+            mainButton.setScaleX(0.96f);
+            mainButton.setScaleY(0.96f);
+            mainButton.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(320)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f))
+                    .start();
+        } else {
+            mainButton.setScaleX(0.96f);
+            mainButton.setScaleY(0.96f);
+            mainButton.animate().scaleX(1f).scaleY(1f).setDuration(210)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.7f))
+                    .start();
+        }
         mainIcon.animate().cancel();
         mainIcon.setScaleX(0.6f);
         mainIcon.setScaleY(0.6f);
@@ -3608,6 +3990,36 @@ public class MainActivity extends Activity {
                 R.string.permission_granted, R.string.permission_not_granted);
         setPermissionValue(overlayPermissionValueView, overlay,
                 R.string.permission_granted, R.string.permission_not_granted);
+        updatePermissionsBadge();
+    }
+
+    /** Header badge: "Granted" when all five are on, otherwise how many. */
+    private void updatePermissionsBadge() {
+        int granted = 0;
+        if (batteryUnrestricted()) granted++;
+        if (isTileAdded()) granted++;
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) granted++;
+        if (notificationsEnabled()) granted++;
+        if (DrawOverlayService.canDraw(this)) granted++;
+        final int total = 5;
+        boolean all = granted == total;
+        if (permissionsIcon != null) {
+            permissionsIcon.setColorFilter(all ? GREEN : MUTED);
+        }
+        if (permissionsBadge == null) return;
+        permissionsBadge.setText(all
+                ? getString(R.string.permission_badge_all)
+                : getString(R.string.permission_badge_count, granted, total));
+        permissionsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11));
+        permissionsBadge.setTextColor(all ? GREEN : MUTED);
+        int bg = all ? ((GREEN & 0x00FFFFFF) | 0x26000000) : NAV_ACTIVE;
+        permissionsBadge.setBackground(round(bg, 6, 0));
+        int padH = dp(8);
+        int padV = dp(3);
+        if (permissionsBadge.getPaddingLeft() != padH
+                || permissionsBadge.getPaddingTop() != padV) {
+            permissionsBadge.setPadding(padH, padV, padH, padV);
+        }
     }
 
     /** Refreshes every permission row and highlight, granted ones stand out. */
@@ -5060,7 +5472,27 @@ public class MainActivity extends Activity {
 
     /** {@code quick} skips the pre-recording countdown for the slide gesture. */
     private void beginStart(boolean quick) {
+        beginStart(quick, false);
+    }
+
+    /** Android 14+ single-app screen share, picked in the system prompt. */
+    private void recordOneApp() {
+        if (RecorderService.isRecording || RecorderService.isStarting() || uiStartPending) {
+            blockWhileRecording();
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 34) {
+            showCard(getString(R.string.record_one_app_title),
+                    getString(R.string.record_one_app_body),
+                    getString(R.string.dialog_ok), null, null, null);
+            return;
+        }
+        beginStart(false, true);
+    }
+
+    private void beginStart(boolean quick, boolean appShare) {
         quickStartPending = quick;
+        appShareRequest = appShare;
         // A locked orientation only works with the "modify system settings"
         // grant; offer it here instead of silently recording unlocked.
         if (!"auto".equals(orientation) && !RotationLock.usable(this)) {
@@ -5123,11 +5555,12 @@ public class MainActivity extends Activity {
         try {
             Intent capture;
             if (Build.VERSION.SDK_INT >= 34) {
-                // Ask for the whole display up front, so the user does not have to
-                // switch the scope from "one app" every time.
+                // Whole screen by default; "Record one app" lets the user pick
+                // a single app in Android's own screen-share prompt.
                 try {
-                    capture = manager.createScreenCaptureIntent(
-                            MediaProjectionConfig.createConfigForDefaultDisplay());
+                    capture = manager.createScreenCaptureIntent(appShareRequest
+                            ? MediaProjectionConfig.createConfigForUserChoice()
+                            : MediaProjectionConfig.createConfigForDefaultDisplay());
                 } catch (Exception e) {
                     capture = manager.createScreenCaptureIntent();
                 }
@@ -5136,10 +5569,12 @@ public class MainActivity extends Activity {
             }
             projectionRequested = true;
             startActivityForResult(capture, REQ_PROJECTION);
-            status(R.string.status_allow_capture, MUTED);
+            status(appShareRequest ? R.string.status_choose_app_share
+                    : R.string.status_allow_capture, MUTED);
         } catch (Exception e) {
             projectionRequested = false;
             quickStartPending = false;
+            appShareRequest = false;
             status(R.string.status_capture_unavailable, RED);
         }
     }
@@ -5230,6 +5665,8 @@ public class MainActivity extends Activity {
         }
         if (requestCode != REQ_PROJECTION) return;
         projectionRequested = false;
+        boolean appShare = appShareRequest;
+        appShareRequest = false;
         if (resultCode != RESULT_OK || data == null) {
             quickStartPending = false;
             status(R.string.status_capture_denied, MUTED);
@@ -5246,7 +5683,8 @@ public class MainActivity extends Activity {
                 .putExtra(RecorderService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(RecorderService.EXTRA_DATA, data)
                 .putExtra(RecorderService.EXTRA_AUDIO, audioSource)
-                .putExtra(RecorderService.EXTRA_SKIP_COUNTDOWN, skipCountdown);
+                .putExtra(RecorderService.EXTRA_SKIP_COUNTDOWN, skipCountdown)
+                .putExtra(RecorderService.EXTRA_APP_SHARE, appShare);
         try {
             startRecorderService(intent);
             uiStartPending = true;
@@ -5317,6 +5755,7 @@ public class MainActivity extends Activity {
             if (!uiRecording) {
                 uiRecording = true;
                 setMainButton(true);
+                dropHeroTitle();
             }
             if (recording) {
                 startDotAnimation();
@@ -5339,6 +5778,11 @@ public class MainActivity extends Activity {
                 setMainButton(false);
                 heroTitle.setText(R.string.hero_ready_title);
                 stopDotAnimation();
+                if (heroTitleRow != null) {
+                    heroTitleRow.animate().cancel();
+                    heroTitleRow.setAlpha(1f);
+                    heroTitleRow.setTranslationY(0f);
+                }
             }
             if (sawRecording) {
                 if (stopDetectedAt == 0) stopDetectedAt = System.currentTimeMillis();
@@ -5358,6 +5802,26 @@ public class MainActivity extends Activity {
                 status(getString(R.string.status_ready, saveFolder()), MUTED);
             }
         }
+    }
+
+    /** The recording title box drops down from the top when recording starts. */
+    private void dropHeroTitle() {
+        if (heroTitleRow == null) return;
+        heroTitleRow.animate().cancel();
+        int h = heroTitleRow.getHeight();
+        if (h <= 0 || !heroTitleRow.isLaidOut()) {
+            heroTitleRow.setAlpha(1f);
+            heroTitleRow.setTranslationY(0f);
+            return;
+        }
+        heroTitleRow.setTranslationY(-h * 1.4f);
+        heroTitleRow.setAlpha(0f);
+        heroTitleRow.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(300)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.0f))
+                .start();
     }
 
     /** The red dot next to "Recording" pulses slowly. */
