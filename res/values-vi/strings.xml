@@ -229,6 +229,10 @@
     <string name="audio_internal_mic">Âm thanh máy + micrô</string>
     <string name="audio_none">Không âm thanh</string>
 
+    <string name="scope_title">Quay màn hình</string>
+    <string name="scope_body">Chia sẻ toàn bộ màn hình hoặc chỉ một ứng dụng.</string>
+    <string name="scope_full_screen">Toàn bộ màn hình</string>
+    <string name="scope_one_app">Một ứng dụng</string>
     <string name="start_recording">Bắt đầu quay</string>
     <string name="stop_recording">Dừng quay</string>
     <string name="hero_ready_title">Sẵn sàng quay</string>

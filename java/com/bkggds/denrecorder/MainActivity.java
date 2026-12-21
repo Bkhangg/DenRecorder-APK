@@ -25,6 +25,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -5493,13 +5494,40 @@ public class MainActivity extends Activity {
     }
 
     private void askProjection() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Android 14+ can share one app; whole screen is the default pick.
+            Dialog choice = showCard(getString(R.string.scope_title),
+                    getString(R.string.scope_body),
+                    getString(R.string.scope_full_screen),
+                    () -> launchProjection(false),
+                    getString(R.string.scope_one_app),
+                    () -> launchProjection(true));
+            choice.setOnCancelListener(d -> quickStartPending = false);
+            return;
+        }
+        launchProjection(false);
+    }
+
+    /** Starts Android's capture consent prompt for the chosen scope. */
+    private void launchProjection(boolean singleApp) {
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         try {
-            // Android's own prompt lets the user share a single app (Android
-            // 14+). Forcing createConfigForDefaultDisplay() would grey that
-            // option out with "not supported by the app".
-            Intent capture = manager.createScreenCaptureIntent();
+            Intent capture;
+            if (Build.VERSION.SDK_INT >= 34) {
+                // Whole screen uses the default-display config so the prompt
+                // opens with entire screen selected; single app uses Android's
+                // own app picker.
+                try {
+                    capture = manager.createScreenCaptureIntent(singleApp
+                            ? MediaProjectionConfig.createConfigForUserChoice()
+                            : MediaProjectionConfig.createConfigForDefaultDisplay());
+                } catch (Exception e) {
+                    capture = manager.createScreenCaptureIntent();
+                }
+            } else {
+                capture = manager.createScreenCaptureIntent();
+            }
             projectionRequested = true;
             startActivityForResult(capture, REQ_PROJECTION);
             status(R.string.status_allow_capture, MUTED);

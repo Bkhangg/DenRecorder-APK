@@ -229,6 +229,10 @@
     <string name="audio_internal_mic">Device audio + microphone</string>
     <string name="audio_none">No audio</string>
 
+    <string name="scope_title">Record screen</string>
+    <string name="scope_body">Share your entire screen or just one app.</string>
+    <string name="scope_full_screen">Entire screen</string>
+    <string name="scope_one_app">One app</string>
     <string name="start_recording">Start recording</string>
     <string name="stop_recording">Stop recording</string>
     <string name="hero_ready_title">Ready to record</string>
