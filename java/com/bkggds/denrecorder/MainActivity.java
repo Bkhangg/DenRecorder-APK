@@ -19,12 +19,14 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -3677,11 +3679,14 @@ public class MainActivity extends Activity {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     v.animate().cancel();
+                    clearFlipBlur();
                     // A tap during the screen-in reveal cancels that animation;
                     // make sure the button itself never stays transparent.
                     v.setAlpha(1f);
                     v.setTranslationY(0f);
                     v.setRotationX(0f);
+                    v.setScaleX(1f);
+                    v.setScaleY(1f);
                     v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(65)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator())
                             .start();
@@ -5496,9 +5501,9 @@ public class MainActivity extends Activity {
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         try {
-            // Android's own consent dialog offers both scopes (whole screen by
-            // default, or a single app on Android 14+) without a custom modal.
-            Intent capture = manager.createScreenCaptureIntent();
+            // Android's own consent dialog offers both scopes (whole screen or a
+            // single app on Android 14+); ask it to start with whole screen.
+            Intent capture = captureIntentWholeScreenFirst(manager);
             projectionRequested = true;
             startActivityForResult(capture, REQ_PROJECTION);
             status(R.string.status_allow_capture, MUTED);
@@ -5507,6 +5512,33 @@ public class MainActivity extends Activity {
             quickStartPending = false;
             status(R.string.status_capture_unavailable, RED);
         }
+    }
+
+    /**
+     * Prefers an Android capture prompt that starts on the whole screen while
+     * keeping single-app sharing available. Newer Android versions expose a hint
+     * for the initially selected source on MediaProjectionConfig.Builder; if the
+     * device does not have it (or ignores it), fall back to the plain prompt.
+     */
+    private Intent captureIntentWholeScreenFirst(MediaProjectionManager manager) {
+        if (Build.VERSION.SDK_INT >= 36) {
+            try {
+                Class<?> builderClass = Class.forName(
+                        "android.media.projection.MediaProjectionConfig$Builder");
+                Object builder = builderClass.getConstructor().newInstance();
+                java.lang.reflect.Method enable = builderClass.getMethod(
+                        "setSourceEnabled", int.class, boolean.class);
+                enable.invoke(builder, MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY, true);
+                enable.invoke(builder, MediaProjectionConfig.PROJECTION_SOURCE_APP, true);
+                builderClass.getMethod("setInitiallySelectedSource", int.class)
+                        .invoke(builder, MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY);
+                Object config = builderClass.getMethod("build").invoke(builder);
+                return manager.createScreenCaptureIntent((MediaProjectionConfig) config);
+            } catch (Throwable ignored) {
+                // Fall through to the default prompt.
+            }
+        }
+        return manager.createScreenCaptureIntent();
     }
 
     @Override
@@ -5681,8 +5713,8 @@ public class MainActivity extends Activity {
             }
             if (!uiRecording) {
                 uiRecording = true;
+                // Only the record button flips; the status box above stays put.
                 setMainButton(true);
-                flipHeroBoxIn();
             }
             if (recording) {
                 startDotAnimation();
@@ -5705,7 +5737,6 @@ public class MainActivity extends Activity {
                 setMainButton(false);
                 heroTitle.setText(R.string.hero_ready_title);
                 stopDotAnimation();
-                resetBoxFlip(heroCard);
                 resetBoxFlip(mainButton);
             }
             if (sawRecording) {
@@ -5728,13 +5759,32 @@ public class MainActivity extends Activity {
         }
     }
 
+    private ValueAnimator flipBlurAnim;
+    private View flipBlurView;
+
+    private void clearFlipBlur() {
+        if (flipBlurAnim != null) {
+            ValueAnimator a = flipBlurAnim;
+            flipBlurAnim = null;
+            a.removeAllUpdateListeners();
+            a.removeAllListeners();
+            a.cancel();
+        }
+        if (flipBlurView != null) {
+            if (Build.VERSION.SDK_INT >= 31) flipBlurView.setRenderEffect(null);
+            flipBlurView = null;
+        }
+    }
+
     /**
      * Flips a box down from above around its top edge, as if a 3D lid were
-     * dropping into place. Perspective comes from the camera distance.
+     * dropping into place. Perspective comes from the camera distance, and a
+     * short directional blur on the way down adds a hint of motion blur.
      */
     private void flipBoxFromTop(final View box, long duration) {
         if (box == null) return;
         box.animate().cancel();
+        clearFlipBlur();
         int h = box.getHeight();
         int w = box.getWidth();
         if (h <= 0 || w <= 0 || !box.isLaidOut()) {
@@ -5763,21 +5813,44 @@ public class MainActivity extends Activity {
                 .setDuration(duration)
                 .setInterpolator(new android.view.animation.OvershootInterpolator(0.85f))
                 .start();
+        if (Build.VERSION.SDK_INT >= 31) {
+            final float maxBlur = dp(8);
+            flipBlurView = box;
+            flipBlurAnim = ValueAnimator.ofFloat(1f, 0f);
+            flipBlurAnim.setDuration(duration);
+            flipBlurAnim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f));
+            flipBlurAnim.addUpdateListener(a -> {
+                if (flipBlurView != box) return;
+                float t = (float) a.getAnimatedValue();
+                float r = maxBlur * t * t;
+                if (r < 0.35f) {
+                    box.setRenderEffect(null);
+                } else {
+                    box.setRenderEffect(RenderEffect.createBlurEffect(
+                            r, r, Shader.TileMode.CLAMP));
+                }
+            });
+            flipBlurAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (flipBlurView == box) clearFlipBlur();
+                }
+                @Override public void onAnimationCancel(android.animation.Animator a) {
+                    if (flipBlurView == box) clearFlipBlur();
+                }
+            });
+            flipBlurAnim.start();
+        }
     }
 
     private void resetBoxFlip(View box) {
         if (box == null) return;
         box.animate().cancel();
+        clearFlipBlur();
         box.setAlpha(1f);
         box.setTranslationY(0f);
         box.setRotationX(0f);
         box.setScaleX(1f);
         box.setScaleY(1f);
-    }
-
-    /** The recording box flips down from the top with its "Recording" title. */
-    private void flipHeroBoxIn() {
-        flipBoxFromTop(heroCard, 440L);
     }
 
     /** The red dot next to "Recording" pulses slowly. */
