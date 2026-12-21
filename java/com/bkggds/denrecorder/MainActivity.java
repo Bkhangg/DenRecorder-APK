@@ -705,10 +705,7 @@ public class MainActivity extends Activity {
         backButton = iconButton(R.drawable.ic_back, FAINT);
         backButton.setOnClickListener(v -> showScreen(0));
         topBar.addView(backButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        // Reserved even on the Record page: hiding it outright made the top
-        // bar shorter there, so the whole content area dropped a little when
-        // switching to another tab.
-        backButton.setVisibility(View.INVISIBLE);
+        backButton.setVisibility(View.GONE);
 
         screenTitle = label(getString(R.string.app_name), 21, TEXT, true);
         LinearLayout.LayoutParams titleParams =
@@ -892,6 +889,16 @@ public class MainActivity extends Activity {
             int padTop = landscape ? dp(4) : dp(8);
             int padBottom = landscape ? dp(4) : dp(6);
             topBar.setPadding(dp(10), padTop + insetTop, dp(10), padBottom);
+            // Always leave room for the 40dp back button height, even on the
+            // Record page where the button is gone, so pages never shift down.
+            ViewGroup.LayoutParams tlp = topBar.getLayoutParams();
+            if (tlp != null) {
+                int h = dp(40) + padTop + insetTop + padBottom;
+                if (tlp.height != h) {
+                    tlp.height = h;
+                    topBar.setLayoutParams(tlp);
+                }
+            }
         }
         if (contentArea != null) contentArea.setPadding(insetLeft, 0, insetRight, 0);
         int bottomPad = dp(landscape ? 100 : 140) + insetBottom;
@@ -2746,7 +2753,7 @@ public class MainActivity extends Activity {
                 : index == 1 ? R.string.settings_title : R.string.nav_recordings;
         if (screenTitle != null) screenTitle.setText(title);
         if (backButton != null) {
-            backButton.setVisibility(index == 0 ? View.INVISIBLE : View.VISIBLE);
+            backButton.setVisibility(index == 0 ? View.GONE : View.VISIBLE);
         }
         styleNavItem(navRecord, navRecordIcon, navRecordLabel, index == 0);
         styleNavItem(navRecordings, navRecordingsIcon, navRecordingsLabel, index == 2);
