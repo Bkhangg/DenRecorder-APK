@@ -230,10 +230,6 @@
     <string name="audio_none">Không âm thanh</string>
 
     <string name="start_recording">Bắt đầu quay</string>
-    <string name="record_one_app">Quay một ứng dụng</string>
-    <string name="record_one_app_title">Cần Android 14</string>
-    <string name="record_one_app_body">Chia sẻ một ứng dụng dùng hộp thoại chia sẻ màn hình của Android, có từ Android 14. Trên máy này, bạn có thể dùng Vùng quay để chỉ quay một phần màn hình.</string>
-    <string name="status_choose_app_share">Chọn \u201cMột ứng dụng\u201d rồi chọn ứng dụng cần quay…</string>
     <string name="stop_recording">Dừng quay</string>
     <string name="hero_ready_title">Sẵn sàng quay</string>
     <string name="hero_ready_body">Toàn bộ màn hình, kèm âm thanh.</string>

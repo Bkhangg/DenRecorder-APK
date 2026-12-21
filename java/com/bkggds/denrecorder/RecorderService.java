@@ -49,8 +49,6 @@ public class RecorderService extends Service {
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_DATA = "data";
     public static final String EXTRA_AUDIO = "audio";
-    /** Android 14+ screen share of one app picked in the system prompt. */
-    public static final String EXTRA_APP_SHARE = "appShare";
 
     public static volatile boolean isRecording;
     public static volatile boolean isPaused;
@@ -247,20 +245,17 @@ public class RecorderService extends Service {
         }
         final Intent data = extra;
         final int audio = intent.getIntExtra(EXTRA_AUDIO, ScreenRecorder.AUDIO_NONE);
-        final boolean appShare = intent.getBooleanExtra(EXTRA_APP_SHARE, false);
 
         final android.content.SharedPreferences prefs =
                 getSharedPreferences("settings", MODE_PRIVATE);
 
         // Keep the screen turned the way the user picked, so the video keeps one
         // orientation while it records. Their own rotation setting comes back
-        // as soon as the recording ends. A shared single app keeps its own
-        // orientation instead.
+        // as soon as the recording ends.
         final boolean gameMode = prefs.getBoolean("perfMode", true);
         final String orientation = gameMode ? "auto"
                 : prefs.getString("orientation", "auto");
-        final boolean rotationLocked = !appShare && !gameMode
-                && RotationLock.apply(this, orientation);
+        final boolean rotationLocked = !gameMode && RotationLock.apply(this, orientation);
 
         int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
         if (audio == ScreenRecorder.AUDIO_MIC || audio == ScreenRecorder.AUDIO_INTERNAL_MIC) {
@@ -275,7 +270,7 @@ public class RecorderService extends Service {
         final Runnable capture = new Runnable() {
             @Override
             public void run() {
-                startCapture(resultCode, data, audio, prefs, orientation, rotationLocked, appShare);
+                startCapture(resultCode, data, audio, prefs, orientation, rotationLocked);
             }
         };
         final boolean skipCountdown = intent.getBooleanExtra(EXTRA_SKIP_COUNTDOWN, false);
@@ -387,8 +382,7 @@ public class RecorderService extends Service {
 
     private void startCapture(final int resultCode, final Intent data, final int audio,
                               final android.content.SharedPreferences prefs,
-                              final String orientation, final boolean rotationLocked,
-                              final boolean appShare) {
+                              final String orientation, final boolean rotationLocked) {
         if (finishing) return;
 
         if (data == null) {
@@ -482,10 +476,9 @@ public class RecorderService extends Service {
             // In performance mode the video never grows past the screen: an
             // upscaled 4K frame costs the GPU the game needs.
             boolean capToScreen = perfMode;
-            // A chosen area is recorded instead of the whole screen; a shared
-            // single app already decides the content itself.
+            // A chosen area is recorded instead of the whole screen.
             float[] region = null;
-            if (!appShare && !perfMode && prefs.getBoolean("regionOn", false)) {
+            if (!perfMode && prefs.getBoolean("regionOn", false)) {
                 float left = prefs.getFloat("regionX", 0f);
                 float top = prefs.getFloat("regionY", 0f);
                 float width = prefs.getFloat("regionW", 1f);

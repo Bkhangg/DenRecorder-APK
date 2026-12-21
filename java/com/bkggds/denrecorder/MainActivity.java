@@ -172,7 +172,6 @@ public class MainActivity extends Activity {
     private LinearLayout heroTitleRow;
     private TextView statusView;
     private LinearLayout mainButton;
-    private LinearLayout appShareButton;
     private ImageView mainIcon;
     private TextView mainLabel;
 
@@ -262,8 +261,6 @@ public class MainActivity extends Activity {
     private VelocityTracker pagerVelocity;
     private View pagerDragView;
     private View pagerNeighborView;
-    /** True when the next capture prompt should let Android share a single app. */
-    private boolean appShareRequest;
 
     private Object backCallback;
 
@@ -1027,27 +1024,6 @@ public class MainActivity extends Activity {
         mainButton.setOnClickListener(v -> onMainButton());
         mainButtonPressEffect(mainButton);
         list.addView(mainButton, lp(MATCH, dp(54), 0, 16, 0, 0));
-
-        // Secondary action: Android's single-app share picker (Android 14+).
-        appShareButton = new LinearLayout(this);
-        appShareButton.setOrientation(LinearLayout.HORIZONTAL);
-        appShareButton.setGravity(Gravity.CENTER);
-        appShareButton.setBackground(round(CARD, 14, BORDER));
-        appShareButton.setElevation(dp(1));
-        appShareButton.setClickable(true);
-        appShareButton.setFocusable(true);
-        ImageView appShareIcon = new ImageView(this);
-        appShareIcon.setImageResource(R.drawable.ic_app_window);
-        appShareIcon.setColorFilter(MUTED);
-        appShareButton.addView(appShareIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView appShareLabel = label(getString(R.string.record_one_app), 14, TEXT, true);
-        LinearLayout.LayoutParams appShareLabelParams =
-                new LinearLayout.LayoutParams(WRAP, WRAP);
-        appShareLabelParams.setMargins(dp(10), 0, 0, 0);
-        appShareButton.addView(appShareLabel, appShareLabelParams);
-        appShareButton.setOnClickListener(v -> recordOneApp());
-        pressEffect(appShareButton);
-        list.addView(appShareButton, lp(MATCH, dp(46), 0, 12, 0, 0));
 
         TextView hint = label(getString(R.string.hint_home), 12, FAINT, false);
         hint.setLineSpacing(dp(3), 1f);
@@ -5472,27 +5448,7 @@ public class MainActivity extends Activity {
 
     /** {@code quick} skips the pre-recording countdown for the slide gesture. */
     private void beginStart(boolean quick) {
-        beginStart(quick, false);
-    }
-
-    /** Android 14+ single-app screen share, picked in the system prompt. */
-    private void recordOneApp() {
-        if (RecorderService.isRecording || RecorderService.isStarting() || uiStartPending) {
-            blockWhileRecording();
-            return;
-        }
-        if (Build.VERSION.SDK_INT < 34) {
-            showCard(getString(R.string.record_one_app_title),
-                    getString(R.string.record_one_app_body),
-                    getString(R.string.dialog_ok), null, null, null);
-            return;
-        }
-        beginStart(false, true);
-    }
-
-    private void beginStart(boolean quick, boolean appShare) {
         quickStartPending = quick;
-        appShareRequest = appShare;
         // A locked orientation only works with the "modify system settings"
         // grant; offer it here instead of silently recording unlocked.
         if (!"auto".equals(orientation) && !RotationLock.usable(this)) {
@@ -5555,12 +5511,11 @@ public class MainActivity extends Activity {
         try {
             Intent capture;
             if (Build.VERSION.SDK_INT >= 34) {
-                // Whole screen by default; "Record one app" lets the user pick
-                // a single app in Android's own screen-share prompt.
+                // Android's own prompt: under "Share" (Phạm vi) the user
+                // picks the whole screen or a single app (Android 14+).
                 try {
-                    capture = manager.createScreenCaptureIntent(appShareRequest
-                            ? MediaProjectionConfig.createConfigForUserChoice()
-                            : MediaProjectionConfig.createConfigForDefaultDisplay());
+                    capture = manager.createScreenCaptureIntent(
+                            MediaProjectionConfig.createConfigForDefaultDisplay());
                 } catch (Exception e) {
                     capture = manager.createScreenCaptureIntent();
                 }
@@ -5569,12 +5524,10 @@ public class MainActivity extends Activity {
             }
             projectionRequested = true;
             startActivityForResult(capture, REQ_PROJECTION);
-            status(appShareRequest ? R.string.status_choose_app_share
-                    : R.string.status_allow_capture, MUTED);
+            status(R.string.status_allow_capture, MUTED);
         } catch (Exception e) {
             projectionRequested = false;
             quickStartPending = false;
-            appShareRequest = false;
             status(R.string.status_capture_unavailable, RED);
         }
     }
@@ -5665,8 +5618,6 @@ public class MainActivity extends Activity {
         }
         if (requestCode != REQ_PROJECTION) return;
         projectionRequested = false;
-        boolean appShare = appShareRequest;
-        appShareRequest = false;
         if (resultCode != RESULT_OK || data == null) {
             quickStartPending = false;
             status(R.string.status_capture_denied, MUTED);
@@ -5683,8 +5634,7 @@ public class MainActivity extends Activity {
                 .putExtra(RecorderService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(RecorderService.EXTRA_DATA, data)
                 .putExtra(RecorderService.EXTRA_AUDIO, audioSource)
-                .putExtra(RecorderService.EXTRA_SKIP_COUNTDOWN, skipCountdown)
-                .putExtra(RecorderService.EXTRA_APP_SHARE, appShare);
+                .putExtra(RecorderService.EXTRA_SKIP_COUNTDOWN, skipCountdown);
         try {
             startRecorderService(intent);
             uiStartPending = true;
