@@ -25,7 +25,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
-import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -687,20 +686,28 @@ public class MainActivity extends Activity {
         contentArea = new PagerArea(this);
         column.addView(contentArea, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
+        // Every page has its own solid background: while two pages slide side
+        // by side, the outgoing page's text must not show through the new one.
+        contentArea.setBackgroundColor(BG);
+        contentArea.setClipChildren(true);
+
         homeScroll = new ScrollView(this);
         homeScroll.setFillViewport(true);
         homeScroll.setClipToPadding(false);
+        homeScroll.setBackgroundColor(BG);
         contentArea.addView(homeScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         settingsScroll = new ScrollView(this);
         settingsScroll.setFillViewport(true);
         settingsScroll.setClipToPadding(false);
+        settingsScroll.setBackgroundColor(BG);
         contentArea.addView(settingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         settingsScroll.setVisibility(View.GONE);
 
         recordingsScroll = new ScrollView(this);
         recordingsScroll.setFillViewport(true);
         recordingsScroll.setClipToPadding(false);
+        recordingsScroll.setBackgroundColor(BG);
         contentArea.addView(recordingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         recordingsScroll.setVisibility(View.GONE);
 
@@ -3645,29 +3652,8 @@ public class MainActivity extends Activity {
         mainIcon.setColorFilter(foreground);
         mainIcon.setAlpha(1f);
         if (!changed) return;
-        mainButton.animate().cancel();
-        int buttonHeight = mainButton.getHeight();
-        if (buttonHeight > 0 && mainButton.isLaidOut()) {
-            // The new state drops in from above like a little box.
-            mainButton.setTranslationY(-buttonHeight * 0.7f);
-            mainButton.setAlpha(0f);
-            mainButton.setScaleX(0.96f);
-            mainButton.setScaleY(0.96f);
-            mainButton.animate()
-                    .translationY(0f)
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(320)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f))
-                    .start();
-        } else {
-            mainButton.setScaleX(0.96f);
-            mainButton.setScaleY(0.96f);
-            mainButton.animate().scaleX(1f).scaleY(1f).setDuration(210)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.7f))
-                    .start();
-        }
+        // The new state flips down from above like a small 3D box.
+        flipBoxFromTop(mainButton, 360L);
         mainIcon.animate().cancel();
         mainIcon.setScaleX(0.6f);
         mainIcon.setScaleY(0.6f);
@@ -3695,6 +3681,7 @@ public class MainActivity extends Activity {
                     // make sure the button itself never stays transparent.
                     v.setAlpha(1f);
                     v.setTranslationY(0f);
+                    v.setRotationX(0f);
                     v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(65)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator())
                             .start();
@@ -5509,19 +5496,10 @@ public class MainActivity extends Activity {
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         try {
-            Intent capture;
-            if (Build.VERSION.SDK_INT >= 34) {
-                // Android's own prompt: under "Share" (Phạm vi) the user
-                // picks the whole screen or a single app (Android 14+).
-                try {
-                    capture = manager.createScreenCaptureIntent(
-                            MediaProjectionConfig.createConfigForDefaultDisplay());
-                } catch (Exception e) {
-                    capture = manager.createScreenCaptureIntent();
-                }
-            } else {
-                capture = manager.createScreenCaptureIntent();
-            }
+            // Android's own prompt lets the user share a single app (Android
+            // 14+). Forcing createConfigForDefaultDisplay() would grey that
+            // option out with "not supported by the app".
+            Intent capture = manager.createScreenCaptureIntent();
             projectionRequested = true;
             startActivityForResult(capture, REQ_PROJECTION);
             status(R.string.status_allow_capture, MUTED);
@@ -5705,7 +5683,7 @@ public class MainActivity extends Activity {
             if (!uiRecording) {
                 uiRecording = true;
                 setMainButton(true);
-                dropHeroTitle();
+                flipHeroBoxIn();
             }
             if (recording) {
                 startDotAnimation();
@@ -5728,11 +5706,8 @@ public class MainActivity extends Activity {
                 setMainButton(false);
                 heroTitle.setText(R.string.hero_ready_title);
                 stopDotAnimation();
-                if (heroTitleRow != null) {
-                    heroTitleRow.animate().cancel();
-                    heroTitleRow.setAlpha(1f);
-                    heroTitleRow.setTranslationY(0f);
-                }
+                resetBoxFlip(heroCard);
+                resetBoxFlip(mainButton);
             }
             if (sawRecording) {
                 if (stopDetectedAt == 0) stopDetectedAt = System.currentTimeMillis();
@@ -5754,24 +5729,56 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** The recording title box drops down from the top when recording starts. */
-    private void dropHeroTitle() {
-        if (heroTitleRow == null) return;
-        heroTitleRow.animate().cancel();
-        int h = heroTitleRow.getHeight();
-        if (h <= 0 || !heroTitleRow.isLaidOut()) {
-            heroTitleRow.setAlpha(1f);
-            heroTitleRow.setTranslationY(0f);
+    /**
+     * Flips a box down from above around its top edge, as if a 3D lid were
+     * dropping into place. Perspective comes from the camera distance.
+     */
+    private void flipBoxFromTop(final View box, long duration) {
+        if (box == null) return;
+        box.animate().cancel();
+        int h = box.getHeight();
+        int w = box.getWidth();
+        if (h <= 0 || w <= 0 || !box.isLaidOut()) {
+            box.setAlpha(1f);
+            box.setTranslationY(0f);
+            box.setRotationX(0f);
+            box.setScaleX(1f);
+            box.setScaleY(1f);
             return;
         }
-        heroTitleRow.setTranslationY(-h * 1.4f);
-        heroTitleRow.setAlpha(0f);
-        heroTitleRow.animate()
+        float density = getResources().getDisplayMetrics().density;
+        box.setCameraDistance(16f * Math.max(h, dp(100)) * density);
+        box.setPivotX(w / 2f);
+        box.setPivotY(0f);
+        box.setRotationX(-88f);
+        box.setTranslationY(-h * 0.5f);
+        box.setAlpha(0f);
+        box.setScaleX(0.96f);
+        box.setScaleY(0.96f);
+        box.animate()
+                .rotationX(0f)
                 .translationY(0f)
                 .alpha(1f)
-                .setDuration(300)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(1.0f))
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(duration)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(0.85f))
                 .start();
+    }
+
+    private void resetBoxFlip(View box) {
+        if (box == null) return;
+        box.animate().cancel();
+        box.setAlpha(1f);
+        box.setTranslationY(0f);
+        box.setRotationX(0f);
+        box.setScaleX(1f);
+        box.setScaleY(1f);
+    }
+
+    /** The recording box flips down from the top with its "Recording" title. */
+    private void flipHeroBoxIn() {
+        flipBoxFromTop(heroCard, 440L);
     }
 
     /** The red dot next to "Recording" pulses slowly. */

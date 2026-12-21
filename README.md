@@ -9,13 +9,13 @@
 
 <p align="center">
   <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/latest"><img src="https://img.shields.io/github/v/release/Bkhangg/DenRecorder-APK?style=for-the-badge&label=Latest%20release&color=18181b" alt="Latest release" /></a>
-  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.7/DenRecorder-1.11.7.apk"><img src="https://img.shields.io/badge/Download-APK%20v1.11.7-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Download DenRecorder 1.11.7 APK" /></a>
+  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.8/DenRecorder-1.11.8.apk"><img src="https://img.shields.io/badge/Download-APK%20v1.11.8-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Download DenRecorder 1.11.8 APK" /></a>
   <img src="https://img.shields.io/badge/Android-8%20–%2017-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8 to 17" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-71717a?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.7/DenRecorder-1.11.7.apk"><strong>⬇️ Download APK v1.11.7</strong></a>
+  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.8/DenRecorder-1.11.8.apk"><strong>⬇️ Download APK v1.11.8</strong></a>
   ·
   <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/latest"><strong>All releases</strong></a>
 </p>
@@ -38,12 +38,12 @@
 
 DenRecorder is a lightweight, free Android screen recorder and screen capture APK for Android 5.1 (API 22) through Android 17 (API 37). It records the whole screen or a selected area with the device audio, the microphone, both mixed together or no sound, straight from Android's own hardware MediaCodec encoders. It is written in plain Java against the Android framework, so the APK stays small (about 636 KB, including the Shizuku client behind the beta Xiaomi Super Island feature). No root, no ads and no tracking.
 
-### What's new in 1.11.7
+### What's new in 1.11.8
 
-- **Swipe between tabs** — the bottom navigation follows your finger: swipe left or right between Record, Recordings and Settings and the pages slide with the gesture (a tap still slides them too), while the active pill glides continuously under your finger and settles on the picked tab.
+- **Swipe between tabs** — the bottom navigation follows your finger: swipe left or right between Record, Recordings and Settings and the pages slide with the gesture (a tap still slides them too), while the active pill glides continuously under your finger and settles on the picked tab. Each page is fully opaque while sliding, so text from the old page never overlaps the new one.
 - **Permissions badge** — the Permissions row in Settings shows a badge next to the arrow: `3/5` style count while some are missing, and a green **Granted** badge plus green check when all five (battery, Quick Settings tile, microphone, notifications, overlay) are on.
-- **Record one app (Android 14+)** — tapping **Start recording** opens Android's own capture prompt; under **Share / Phạm vi** pick **Share a single app / Chia sẻ một ứng dụng** to record only the chosen app, or keep the whole screen. There is no separate button on the home screen.
-- **Record button transition** — when recording starts, the button and the recording title box drop in from above with a soft spring instead of a simple pulse.
+- **Record one app (Android 14+)** — tapping **Start recording** opens Android's own capture prompt where you can share a single app instead of the whole screen; the app no longer opts out of single-app sharing, so the option is no longer greyed out as unsupported. There is no separate button on the home screen.
+- **Record button transition** — when recording starts, the recording box flips in as a 3D lid rotating down from above with the **Recording** title, and the main button follows the same 3D flip.
 
 ### What's new in 1.11.5
 
@@ -96,11 +96,11 @@ DenRecorder is a lightweight, free Android screen recorder and screen capture AP
 
 ### Install
 
-1. Tap the **Download APK v1.11.7** badge above, or download `DenRecorder-1.11.7.apk` from [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
+1. Tap the **Download APK v1.11.8** badge above, or download `DenRecorder-1.11.8.apk` from [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
 2. Open it on the phone and allow installing apps from that source if asked.
 3. Open DenRecorder, allow the permissions it asks for, and optionally let it add the Quick Settings tile.
 
-**SHA-256:** `94fea8594b56018cc7c3b25b841c49b00de9f54921bb1291fb672f3af9865d7c`
+**SHA-256:** `8d79b0619dc5827a3cdc1bb3f5cb1486b436abcc78a4652828a7eed146e4b44b`
 
 ### Permissions
 
@@ -119,7 +119,7 @@ Requirements: a JDK 17+, Android SDK build-tools (`aapt2`, `d8`, `apksigner`) an
 
 ```bash
 export ANDROID_HOME=$HOME/android-sdk   # folder with android-37.0/android.jar and build-tools
-./build.sh                              # writes build/DenRecorder-1.11.7.apk
+./build.sh                              # writes build/DenRecorder-1.11.8.apk
 ```
 
 `app.properties` holds `versionCode`, `versionName` and `minSdk`. The first build creates a signing key in `~/.denrecorder-keys` and reuses it afterwards.
@@ -155,8 +155,8 @@ release/                old APKs kept for reference
 ### Technical details
 
 - Package: `com.bkggds.denrecorder`
-- Version: `1.11.7` (versionCode 158)
-- Size: 650,982 bytes (~636 KB)
+- Version: `1.11.8` (versionCode 159)
+- Size: 650,983 bytes (~636 KB)
 - Minimum Android: 5.1 (API 22) · supported and tested from Android 8 (API 26) to Android 17 (API 37)
 - Compile / target SDK: 37 (Android 17)
 - ABIs: universal — pure Java, no native `.so` libraries (installs on 32-bit and 64-bit devices)
@@ -176,15 +176,15 @@ Made with ♥ by BKggDs
 DenRecorder quay toàn bộ màn hình (kèm âm thanh thiết bị, micrô, cả hai hoặc không âm thanh) bằng chính bộ mã hóa của Android. Ứng dụng viết bằng Java thuần trên Android framework nên APK rất nhẹ (khoảng 636 KB, đã gồm thư viện Shizuku cho tính năng đảo beta).
 
 <p align="center">
-  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.7/DenRecorder-1.11.7.apk"><img src="https://img.shields.io/badge/Tải%20APK-v1.11.7-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Tải DenRecorder 1.11.7 APK" /></a>
+  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.8/DenRecorder-1.11.8.apk"><img src="https://img.shields.io/badge/Tải%20APK-v1.11.8-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Tải DenRecorder 1.11.8 APK" /></a>
 </p>
 
-### Có gì mới trong 1.11.7
+### Có gì mới trong 1.11.8
 
-- **Vuốt chuyển tab** — thanh điều hướng dưới chạy theo ngón tay: vuốt trái/phải giữa Quay, Bản ghi và Cài đặt để các trang trượt mượt theo hướng vuốt (chạm cũng trượt tương ứng), pill đang chọn trượt liên tục theo ngón tay rồi dừng đúng tab.
+- **Vuốt chuyển tab** — thanh điều hướng dưới chạy theo ngón tay: vuốt trái/phải giữa Quay, Bản ghi và Cài đặt để các trang trượt mượt theo hướng vuốt (chạm cũng trượt tương ứng), pill đang chọn trượt liên tục theo ngón tay rồi dừng đúng tab. Mỗi trang có nền đục khi trượt nên chữ trang cũ không còn đè lên trang mới.
 - **Badge quyền** — hàng Quyền trong Cài đặt hiện badge ngay trước mũi tên: dạng `3/5` khi còn thiếu quyền, và badge xanh **Đã cấp** cùng dấu tích xanh khi đủ cả năm quyền (pin, Trung tâm điều khiển, micrô, thông báo, lớp phủ).
-- **Quay một ứng dụng (Android 14+)** — bấm **Bắt đầu quay** mở hộp thoại quay màn hình của Android; ở mục **Phạm vi** chọn **Chia sẻ một ứng dụng** để chỉ quay ứng dụng được chọn, hoặc giữ toàn bộ màn hình. Không còn nút riêng ở màn hình chính.
-- **Hiệu ứng nút quay** — khi bắt đầu quay, nút chính và ô tiêu đề trạng thái quay rơi xuống từ trên với độ nảy nhẹ thay vì chỉ nhấp nháy.
+- **Quay một ứng dụng (Android 14+)** — bấm **Bắt đầu quay** mở hộp thoại quay màn hình của Android, tại đó có thể chọn quay một ứng dụng thay vì cả màn hình; ứng dụng không còn tự chặn quay một ứng dụng nên tuỳ chọn này không còn bị mờ với lỗi “không được hỗ trợ”. Không còn nút riêng ở màn hình chính.
+- **Hiệu ứng nút quay** — khi bắt đầu quay, ô trạng thái quay lật 3D từ trên xuống như nắp hộp cùng chữ **Đang quay**, nút chính cũng lật 3D theo.
 
 ### Có gì mới trong 1.11.5
 
@@ -237,11 +237,11 @@ DenRecorder quay toàn bộ màn hình (kèm âm thanh thiết bị, micrô, c�
 
 ### Cài đặt
 
-1. Bấm badge **Tải APK v1.11.7** ở trên, hoặc tải `DenRecorder-1.11.7.apk` ở mục [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
+1. Bấm badge **Tải APK v1.11.8** ở trên, hoặc tải `DenRecorder-1.11.8.apk` ở mục [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
 2. Mở file trên điện thoại và cho phép cài đặt từ nguồn đó nếu được hỏi.
 3. Mở DenRecorder, cấp quyền khi được hỏi, có thể thêm nút vào Trung tâm điều khiển.
 
-**SHA-256:** `94fea8594b56018cc7c3b25b841c49b00de9f54921bb1291fb672f3af9865d7c`
+**SHA-256:** `8d79b0619dc5827a3cdc1bb3f5cb1486b436abcc78a4652828a7eed146e4b44b`
 
 ### Quyền ứng dụng
 
@@ -260,7 +260,7 @@ Cần JDK 17+, Android SDK build-tools (`aapt2`, `d8`, `apksigner`) và `platfor
 
 ```bash
 export ANDROID_HOME=$HOME/android-sdk
-./build.sh            # tạo build/DenRecorder-1.11.7.apk
+./build.sh            # tạo build/DenRecorder-1.11.8.apk
 ```
 
 `app.properties` chứa `versionCode`, `versionName`, `minSdk`.
@@ -268,8 +268,8 @@ export ANDROID_HOME=$HOME/android-sdk
 ### Thông tin kỹ thuật
 
 - Package: `com.bkggds.denrecorder`
-- Phiên bản: `1.11.7` (versionCode 158)
-- Dung lượng: 650.982 bytes (~636 KB)
+- Phiên bản: `1.11.8` (versionCode 159)
+- Dung lượng: 650.983 bytes (~636 KB)
 - Yêu cầu: Android 5.1 trở lên (minSdk 22) · hỗ trợ từ Android 8 (API 26) đến Android 17 (API 37)
 - Compile / target SDK: 37 (Android 17)
 - ABI: universal — Java thuần, không có thư viện native `.so` (cài được trên máy 32-bit lẫn 64-bit)
