@@ -173,8 +173,20 @@ public class MainActivity extends Activity {
     private LinearLayout heroTitleRow;
     private TextView statusView;
     private LinearLayout mainButton;
+    private FrameLayout mainButtonHost;
+    private View recordBurstRing;
+    private View recordBurstRing2;
+    private View recordSheen;
     private ImageView mainIcon;
     private TextView mainLabel;
+    private ValueAnimator mainButtonAnim;
+    private ValueAnimator mainIconAnim;
+    private ValueAnimator mainLabelAnim;
+    private ValueAnimator ringAnim1;
+    private ValueAnimator ringAnim2;
+    private ValueAnimator sheenAnim;
+    private ValueAnimator mainButtonBlurAnim;
+    private View mainButtonBlurView;
 
     private TextView resolutionValueView;
     private TextView aspectRatioValueView;
@@ -1032,7 +1044,39 @@ public class MainActivity extends Activity {
         setMainButton(false);
         mainButton.setOnClickListener(v -> onMainButton());
         mainButtonPressEffect(mainButton);
-        list.addView(mainButton, lp(MATCH, dp(54), 0, 16, 0, 0));
+
+        // Effects (burst rings and a light sheen) sit over the button inside a
+        // small host so they can spread past its bounds without moving it.
+        mainButtonHost = new FrameLayout(this);
+        mainButtonHost.setClipChildren(false);
+        mainButtonHost.setClipToPadding(false);
+        mainButtonHost.addView(mainButton,
+                new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER));
+
+        recordBurstRing = new View(this);
+        recordBurstRing.setAlpha(0f);
+        recordBurstRing.setVisibility(View.INVISIBLE);
+        mainButtonHost.addView(recordBurstRing,
+                new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER));
+
+        recordBurstRing2 = new View(this);
+        recordBurstRing2.setAlpha(0f);
+        recordBurstRing2.setVisibility(View.INVISIBLE);
+        mainButtonHost.addView(recordBurstRing2,
+                new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER));
+
+        recordSheen = new View(this);
+        GradientDrawable sheen = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0x00FFFFFF, 0x59FFFFFF, 0x00FFFFFF});
+        sheen.setCornerRadius(dp(16));
+        recordSheen.setBackground(sheen);
+        recordSheen.setAlpha(0f);
+        recordSheen.setVisibility(View.INVISIBLE);
+        mainButtonHost.addView(recordSheen,
+                new FrameLayout.LayoutParams(dp(90), MATCH, Gravity.CENTER_VERTICAL));
+
+        list.addView(mainButtonHost, lp(MATCH, dp(54), 0, 16, 0, 0));
 
         TextView hint = label(getString(R.string.hint_home), 12, FAINT, false);
         hint.setLineSpacing(dp(3), 1f);
@@ -3654,15 +3698,244 @@ public class MainActivity extends Activity {
         mainIcon.setColorFilter(foreground);
         mainIcon.setAlpha(1f);
         if (!changed) return;
-        // The new state flips down from above like a small 3D box.
-        flipBoxFromTop(mainButton, 360L);
+        animateRecordButton(recording);
+    }
+
+    private android.graphics.drawable.Drawable ringDrawable(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.RECTANGLE);
+        g.setCornerRadius(dp(16));
+        g.setColor(0x00000000);
+        g.setStroke(dp(2), color);
+        return g;
+    }
+
+    private void clearMainButtonBlur() {
+        if (mainButtonBlurAnim != null) {
+            ValueAnimator a = mainButtonBlurAnim;
+            mainButtonBlurAnim = null;
+            a.removeAllUpdateListeners();
+            a.removeAllListeners();
+            a.cancel();
+        }
+        if (mainButtonBlurView != null) {
+            if (Build.VERSION.SDK_INT >= 31) mainButtonBlurView.setRenderEffect(null);
+            mainButtonBlurView = null;
+        }
+    }
+
+    private static void stopAnimator(ValueAnimator a) {
+        if (a == null) return;
+        a.removeAllUpdateListeners();
+        a.removeAllListeners();
+        a.cancel();
+    }
+
+    /** Stops every running button effect and puts the button back at rest. */
+    private void cancelMainButtonFx() {
+        stopAnimator(mainButtonAnim);
+        stopAnimator(mainIconAnim);
+        stopAnimator(mainLabelAnim);
+        stopAnimator(ringAnim1);
+        stopAnimator(ringAnim2);
+        stopAnimator(sheenAnim);
+        mainButtonAnim = mainIconAnim = mainLabelAnim = null;
+        ringAnim1 = ringAnim2 = sheenAnim = null;
+        clearMainButtonBlur();
+        if (mainButton != null) {
+            mainButton.setScaleX(1f);
+            mainButton.setScaleY(1f);
+            mainButton.setTranslationY(0f);
+            mainButton.setTranslationZ(0f);
+        }
+        if (mainIcon != null) {
+            mainIcon.setScaleX(1f);
+            mainIcon.setScaleY(1f);
+            mainIcon.setAlpha(1f);
+        }
+        if (mainLabel != null) {
+            mainLabel.setAlpha(1f);
+            mainLabel.setTranslationX(0f);
+        }
+        if (recordBurstRing != null) {
+            recordBurstRing.setVisibility(View.INVISIBLE);
+            recordBurstRing.setAlpha(0f);
+        }
+        if (recordBurstRing2 != null) {
+            recordBurstRing2.setVisibility(View.INVISIBLE);
+            recordBurstRing2.setAlpha(0f);
+        }
+        if (recordSheen != null) {
+            recordSheen.setVisibility(View.INVISIBLE);
+            recordSheen.setAlpha(0f);
+        }
+    }
+
+    /**
+     * Record/stop transition: the button pops with a springy scale, lifts a
+     * little, the icon pops and the label glides in, two rings burst outward
+     * and a soft sheen sweeps across, with a brief hint of motion blur.
+     */
+    private void animateRecordButton(boolean recording) {
+        if (mainButton == null) return;
+        cancelMainButtonFx();
+        mainButton.animate().cancel();
         mainIcon.animate().cancel();
-        mainIcon.setScaleX(0.6f);
-        mainIcon.setScaleY(0.6f);
-        mainIcon.setAlpha(0.5f);
-        mainIcon.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(1.9f))
-                .start();
+        mainLabel.animate().cancel();
+        int w = mainButtonHost != null ? mainButtonHost.getWidth() : 0;
+        int h = mainButtonHost != null ? mainButtonHost.getHeight() : 0;
+        if (w <= 0 || h <= 0 || !mainButton.isLaidOut()) return;
+
+        final int accent = recording ? RED : PRIMARY;
+        mainButton.setPivotX(mainButton.getWidth() / 2f);
+        mainButton.setPivotY(mainButton.getHeight() / 2f);
+
+        // Button spring pop with a slight lift.
+        final android.view.animation.OvershootInterpolator spring =
+                new android.view.animation.OvershootInterpolator(2.4f);
+        final float lift = dp(6);
+        mainButton.setScaleX(0.86f);
+        mainButton.setScaleY(0.86f);
+        mainButton.setTranslationY(lift);
+        mainButtonAnim = ValueAnimator.ofFloat(0f, 1f);
+        mainButtonAnim.setDuration(520);
+        mainButtonAnim.addUpdateListener(a -> {
+            float p = (float) a.getAnimatedValue();
+            float v = spring.getInterpolation(p);
+            float s = 0.86f + 0.14f * v;
+            mainButton.setScaleX(s);
+            mainButton.setScaleY(s);
+            mainButton.setTranslationY(lift * (1f - v));
+            mainButton.setTranslationZ(dp(8) * (float) Math.sin(Math.PI * p));
+        });
+        mainButtonAnim.start();
+
+        // Icon pops in with its own spring; the label slides up to match.
+        mainIcon.setScaleX(0.4f);
+        mainIcon.setScaleY(0.4f);
+        mainIcon.setAlpha(0f);
+        mainIconAnim = ValueAnimator.ofFloat(0f, 1f);
+        mainIconAnim.setDuration(460);
+        mainIconAnim.setStartDelay(40);
+        final android.view.animation.OvershootInterpolator iconSpring =
+                new android.view.animation.OvershootInterpolator(3.2f);
+        mainIconAnim.addUpdateListener(a -> {
+            float p = (float) a.getAnimatedValue();
+            float s = 0.4f + 0.6f * iconSpring.getInterpolation(p);
+            mainIcon.setScaleX(s);
+            mainIcon.setScaleY(s);
+            mainIcon.setAlpha(Math.min(1f, p * 2.5f));
+        });
+        mainIconAnim.start();
+
+        mainLabel.setAlpha(0f);
+        mainLabel.setTranslationX(dp(14));
+        mainLabelAnim = ValueAnimator.ofFloat(0f, 1f);
+        mainLabelAnim.setDuration(300);
+        mainLabelAnim.setStartDelay(40);
+        mainLabelAnim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f));
+        mainLabelAnim.addUpdateListener(a -> {
+            float p = (float) a.getAnimatedValue();
+            mainLabel.setAlpha(p);
+            mainLabel.setTranslationX(dp(14) * (1f - p));
+        });
+        mainLabelAnim.start();
+
+        // Two staggered rings burst out of the button.
+        if (recordBurstRing != null) {
+            recordBurstRing.setBackground(ringDrawable(accent));
+            recordBurstRing.setScaleX(0.94f);
+            recordBurstRing.setScaleY(0.94f);
+            recordBurstRing.setAlpha(0.9f);
+            recordBurstRing.setVisibility(View.VISIBLE);
+            ringAnim1 = ValueAnimator.ofFloat(0f, 1f);
+            ringAnim1.setDuration(560);
+            ringAnim1.setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+            ringAnim1.addUpdateListener(a -> {
+                float p = (float) a.getAnimatedValue();
+                float s = 0.94f + 0.22f * p;
+                recordBurstRing.setScaleX(s);
+                recordBurstRing.setScaleY(s);
+                recordBurstRing.setAlpha(0.9f * (1f - p));
+                if (p >= 1f) recordBurstRing.setVisibility(View.INVISIBLE);
+            });
+            ringAnim1.start();
+        }
+        if (recordBurstRing2 != null) {
+            recordBurstRing2.setBackground(ringDrawable(accent));
+            recordBurstRing2.setScaleX(0.96f);
+            recordBurstRing2.setScaleY(0.96f);
+            recordBurstRing2.setAlpha(0f);
+            recordBurstRing2.setVisibility(View.VISIBLE);
+            ringAnim2 = ValueAnimator.ofFloat(0f, 1f);
+            ringAnim2.setDuration(640);
+            ringAnim2.setStartDelay(90);
+            ringAnim2.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+            ringAnim2.addUpdateListener(a -> {
+                float p = (float) a.getAnimatedValue();
+                float s = 0.96f + 0.34f * p;
+                recordBurstRing2.setScaleX(s);
+                recordBurstRing2.setScaleY(s);
+                recordBurstRing2.setAlpha(0.45f * Math.min(1f, p * 4f) * (1f - p));
+                if (p >= 1f) recordBurstRing2.setVisibility(View.INVISIBLE);
+            });
+            ringAnim2.start();
+        }
+
+        // A light sheen glides across the button.
+        if (recordSheen != null) {
+            int band = Math.max(dp(56), Math.round(w * 0.32f));
+            FrameLayout.LayoutParams slp =
+                    (FrameLayout.LayoutParams) recordSheen.getLayoutParams();
+            if (slp.width != band) {
+                slp.width = band;
+                recordSheen.setLayoutParams(slp);
+            }
+            recordSheen.setTranslationX(-band);
+            recordSheen.setAlpha(1f);
+            recordSheen.setVisibility(View.VISIBLE);
+            sheenAnim = ValueAnimator.ofFloat(0f, 1f);
+            sheenAnim.setDuration(580);
+            sheenAnim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.15f));
+            sheenAnim.addUpdateListener(a -> {
+                float p = (float) a.getAnimatedValue();
+                recordSheen.setTranslationX(-band + (w + band) * (0.12f + 0.88f * p));
+                recordSheen.setAlpha(p > 0.72f
+                        ? Math.max(0f, 1f - (p - 0.72f) / 0.28f) : 1f);
+                if (p >= 1f) recordSheen.setVisibility(View.INVISIBLE);
+            });
+            sheenAnim.start();
+        }
+
+        // Subtle motion blur while the scale punch is fastest.
+        if (Build.VERSION.SDK_INT >= 31) {
+            final float maxBlur = dp(5);
+            mainButtonBlurView = mainButton;
+            mainButtonBlurAnim = ValueAnimator.ofFloat(1f, 0f);
+            mainButtonBlurAnim.setDuration(240);
+            mainButtonBlurAnim.setInterpolator(
+                    new android.view.animation.DecelerateInterpolator(1.3f));
+            mainButtonBlurAnim.addUpdateListener(a -> {
+                if (mainButtonBlurView != mainButton) return;
+                float t = (float) a.getAnimatedValue();
+                float r = maxBlur * t * t;
+                if (r < 0.35f) {
+                    mainButton.setRenderEffect(null);
+                } else {
+                    mainButton.setRenderEffect(RenderEffect.createBlurEffect(
+                            r, r, Shader.TileMode.CLAMP));
+                }
+            });
+            mainButtonBlurAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (mainButtonBlurView == mainButton) clearMainButtonBlur();
+                }
+                @Override public void onAnimationCancel(android.animation.Animator a) {
+                    if (mainButtonBlurView == mainButton) clearMainButtonBlur();
+                }
+            });
+            mainButtonBlurAnim.start();
+        }
     }
 
     /** Rounded primary background with a soft ripple so a tap answers at once. */
@@ -3679,14 +3952,11 @@ public class MainActivity extends Activity {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     v.animate().cancel();
-                    clearFlipBlur();
+                    cancelMainButtonFx();
                     // A tap during the screen-in reveal cancels that animation;
                     // make sure the button itself never stays transparent.
                     v.setAlpha(1f);
                     v.setTranslationY(0f);
-                    v.setRotationX(0f);
-                    v.setScaleX(1f);
-                    v.setScaleY(1f);
                     v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(65)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator())
                             .start();
@@ -5737,7 +6007,6 @@ public class MainActivity extends Activity {
                 setMainButton(false);
                 heroTitle.setText(R.string.hero_ready_title);
                 stopDotAnimation();
-                resetBoxFlip(mainButton);
             }
             if (sawRecording) {
                 if (stopDetectedAt == 0) stopDetectedAt = System.currentTimeMillis();
@@ -5759,101 +6028,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private ValueAnimator flipBlurAnim;
-    private View flipBlurView;
-
-    private void clearFlipBlur() {
-        if (flipBlurAnim != null) {
-            ValueAnimator a = flipBlurAnim;
-            flipBlurAnim = null;
-            a.removeAllUpdateListeners();
-            a.removeAllListeners();
-            a.cancel();
-        }
-        if (flipBlurView != null) {
-            if (Build.VERSION.SDK_INT >= 31) flipBlurView.setRenderEffect(null);
-            flipBlurView = null;
-        }
-    }
-
-    /**
-     * Flips a box down from above around its top edge, as if a 3D lid were
-     * dropping into place. Perspective comes from the camera distance, and a
-     * short directional blur on the way down adds a hint of motion blur.
-     */
-    private void flipBoxFromTop(final View box, long duration) {
-        if (box == null) return;
-        box.animate().cancel();
-        clearFlipBlur();
-        int h = box.getHeight();
-        int w = box.getWidth();
-        if (h <= 0 || w <= 0 || !box.isLaidOut()) {
-            box.setAlpha(1f);
-            box.setTranslationY(0f);
-            box.setRotationX(0f);
-            box.setScaleX(1f);
-            box.setScaleY(1f);
-            return;
-        }
-        float density = getResources().getDisplayMetrics().density;
-        box.setCameraDistance(16f * Math.max(h, dp(100)) * density);
-        box.setPivotX(w / 2f);
-        box.setPivotY(0f);
-        box.setRotationX(-88f);
-        box.setTranslationY(-h * 0.5f);
-        box.setAlpha(0f);
-        box.setScaleX(0.96f);
-        box.setScaleY(0.96f);
-        box.animate()
-                .rotationX(0f)
-                .translationY(0f)
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(duration)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(0.85f))
-                .start();
-        if (Build.VERSION.SDK_INT >= 31) {
-            final float maxBlur = dp(8);
-            flipBlurView = box;
-            flipBlurAnim = ValueAnimator.ofFloat(1f, 0f);
-            flipBlurAnim.setDuration(duration);
-            flipBlurAnim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.4f));
-            flipBlurAnim.addUpdateListener(a -> {
-                if (flipBlurView != box) return;
-                float t = (float) a.getAnimatedValue();
-                float r = maxBlur * t * t;
-                if (r < 0.35f) {
-                    box.setRenderEffect(null);
-                } else {
-                    box.setRenderEffect(RenderEffect.createBlurEffect(
-                            r, r, Shader.TileMode.CLAMP));
-                }
-            });
-            flipBlurAnim.addListener(new android.animation.AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(android.animation.Animator a) {
-                    if (flipBlurView == box) clearFlipBlur();
-                }
-                @Override public void onAnimationCancel(android.animation.Animator a) {
-                    if (flipBlurView == box) clearFlipBlur();
-                }
-            });
-            flipBlurAnim.start();
-        }
-    }
-
-    private void resetBoxFlip(View box) {
-        if (box == null) return;
-        box.animate().cancel();
-        clearFlipBlur();
-        box.setAlpha(1f);
-        box.setTranslationY(0f);
-        box.setRotationX(0f);
-        box.setScaleX(1f);
-        box.setScaleY(1f);
-    }
-
-    /** The red dot next to "Recording" pulses slowly. */
     private void startDotAnimation() {
         if (recordingDot == null) return;
         recordingDot.setVisibility(View.VISIBLE);
