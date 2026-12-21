@@ -2,20 +2,30 @@
 # Build a signed APK without Gradle.
 #   ./build.sh            (package names / versions come from app.properties)
 # Needs: javac, d8, aapt2, apksigner, keytool, python3 and an Android SDK
-# with platforms/android-36/android.jar.
+# with platforms/android-37.0/android.jar (or android-36).
 set -euo pipefail
 P=$(cd "$(dirname "$0")" && pwd)
 
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}
-if [ -f "$SDK/android-36/android.jar" ]; then
-  SDK_JAR=$SDK/android-36/android.jar
-elif [ -f "$SDK/platforms/android-36/android.jar" ]; then
-  SDK_JAR=$SDK/platforms/android-36/android.jar
-else
-  echo "android.jar (API 36) not found under $SDK" >&2
+# Newest platform first: API 37 (Android 17), then API 36 (Android 16).
+SDK_JAR=""
+for api in android-37.2 android-37.1 android-37.0 android-37 android-36; do
+  if [ -f "$SDK/$api/android.jar" ]; then
+    SDK_JAR=$SDK/$api/android.jar; break
+  elif [ -f "$SDK/platforms/$api/android.jar" ]; then
+    SDK_JAR=$SDK/platforms/$api/android.jar; break
+  fi
+done
+if [ -z "$SDK_JAR" ]; then
+  echo "android.jar (API 37 or 36) not found under $SDK" >&2
   echo "Set ANDROID_HOME to your SDK folder." >&2
   exit 1
 fi
+# targetSdk: 37 (Android 17) with the API 37 platform, otherwise 36.
+TARGET_SDK=36
+case "$SDK_JAR" in
+  */android-37*/android.jar) TARGET_SDK=37 ;;
+esac
 
 for t in javac d8 aapt2 apksigner keytool python3; do
   command -v "$t" >/dev/null || { echo "$t is missing" >&2; exit 1; }
@@ -39,7 +49,7 @@ fi
 ASSETS=()
 [ -d "$P/assets" ] && ASSETS=(-A "$P/assets")
 aapt2 link -I "$SDK_JAR" --manifest "$P/AndroidManifest.xml" \
-  --min-sdk-version "$MINSDK" --target-sdk-version 36 \
+  --min-sdk-version "$MINSDK" --target-sdk-version "$TARGET_SDK" \
   --version-code "$VCODE" --version-name "$VNAME" \
   "${ASSETS[@]}" --java "$OUT/gen" -o "$OUT/base.apk" "${RES[@]}"
 

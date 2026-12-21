@@ -1,1 +1,1 @@
-3f7d787c906475da75ea56d37775c1f8cb33859f66e0d49f42a963eabd6f2c65  DenRecorder-1.11.4.apk
+8a106ce3fe2c7cf37ddadbb306e8a8fb6a18ba6b859cf10767648b9be17aa577  DenRecorder-1.11.5.apk
