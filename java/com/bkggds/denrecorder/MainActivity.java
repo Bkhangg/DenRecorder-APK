@@ -42,12 +42,16 @@ import android.util.DisplayMetrics;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.Interpolator;
+import android.view.animation.OvershootInterpolator;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -269,6 +273,13 @@ public class MainActivity extends Activity {
     private float pagerDownY;
     private boolean navTouchTracking;
     private boolean navTouchDragging;
+    /** Dragging only the pill past the first or last tab with rubber-band. */
+    private boolean navRubberDragging;
+    /** A bottom-bar swipe that is also sliding the pages. */
+    private boolean navPagerDragging;
+    private boolean navPressed;
+    private int navLastTickSlot = -1;
+    private float navRubberTabWidth;
     private float navDownX;
     private float navDownY;
     private VelocityTracker navVelocity;
@@ -739,9 +750,11 @@ public class MainActivity extends Activity {
         // one view of its own, so it slides between the three items instead of
         // jumping from one background to the next. A soft shadow sits behind it.
         navDock = new FrameLayout(this);
+        navDock.setClipChildren(false);
         root.addView(navDock, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
 
         navWrap = new FrameLayout(this);
+        navWrap.setClipChildren(false);
         navDock.addView(navWrap, new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL));
 
         navShadow = new View(this);
@@ -753,6 +766,17 @@ public class MainActivity extends Activity {
 
         navBar = new FrameLayout(this) {
             @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    setNavPressed(true);
+                } else if (action == MotionEvent.ACTION_UP
+                        || action == MotionEvent.ACTION_CANCEL) {
+                    setNavPressed(false);
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+            @Override
             public boolean onInterceptTouchEvent(MotionEvent ev) {
                 return navTouchIntercept(ev) || super.onInterceptTouchEvent(ev);
             }
@@ -761,11 +785,13 @@ public class MainActivity extends Activity {
                 return navTouchEvent(ev) || super.onTouchEvent(ev);
             }
         };
+        navBar.setClipChildren(false);
         navBar.setBackground(round(NAV, 35, BORDER));
         navWrap.addView(navBar, new FrameLayout.LayoutParams(dp(360), WRAP, Gravity.CENTER));
 
         navIndicator = new View(this);
         navIndicator.setBackground(round(NAV_SELECTED, 28, 0));
+        navIndicator.setElevation(dp(1));
         FrameLayout.LayoutParams indicatorParams = new FrameLayout.LayoutParams(dp(116), dp(56));
         indicatorParams.gravity = Gravity.START | Gravity.TOP;
         indicatorParams.setMargins(0, dp(7), 0, 0);
@@ -774,6 +800,9 @@ public class MainActivity extends Activity {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setPadding(dp(7), dp(7), dp(7), dp(7));
+        // Keep the icons and labels above the raised pill's shadow/elevation.
+        // The row itself has no background outline, so it casts no shadow.
+        nav.setTranslationZ(dp(24));
         navBar.addView(nav, new FrameLayout.LayoutParams(MATCH, WRAP));
 
         navRecord = navItem(R.drawable.ic_record, getString(R.string.nav_record));
@@ -801,7 +830,8 @@ public class MainActivity extends Activity {
             if (navIndicator == null) return;
             // Never interrupt a running slide because a layout pass happened.
             boolean animating = (navIndicatorAnim != null && navIndicatorAnim.isRunning())
-                    || (pagerAnim != null && pagerAnim.isRunning()) || pagerDragging;
+                    || (pagerAnim != null && pagerAnim.isRunning()) || pagerDragging
+                    || navTouchDragging || navRubberDragging || navPressed;
             if (!animating) {
                 navSlotPos = slotForScreen(screen);
                 placeNavIndicator(navSlotPos);
@@ -2645,6 +2675,8 @@ public class MainActivity extends Activity {
         screen = index;
         cancelNavAnim();
         resetScreenViews();
+        lightHaptic();
+        navLastTickSlot = -1;
         if (width <= 0 || oldView == null || newView == null) {
             showOnlyScreenView(index);
             refreshScreenChrome(index);
@@ -2664,7 +2696,9 @@ public class MainActivity extends Activity {
         refreshScreenChrome(index);
         final View fOld = oldView;
         final View fNew = newView;
-        final float startSlot = navIndicatorReady ? navSlotPos : previousSlot;
+        // The pages glide across while the pill springs to the new tab on its
+        // own (response 0.32 s, damping 0.78), so the pill can bounce a touch.
+        snapNavIndicator(targetSlot);
         final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
         anim.setDuration(340L);
         anim.setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0.85f, 0.25f, 1f));
@@ -2673,8 +2707,6 @@ public class MainActivity extends Activity {
             fNew.setTranslationX(dir * width * (1f - f));
             fOld.setTranslationX(-dir * width * 0.35f * f);
             fOld.setAlpha(1f - 0.35f * f);
-            navSlotPos = startSlot + (targetSlot - startSlot) * f;
-            placeNavIndicator(navSlotPos);
         });
         anim.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
@@ -2688,8 +2720,7 @@ public class MainActivity extends Activity {
                 fNew.setVisibility(View.VISIBLE);
                 fNew.setAlpha(1f);
                 fNew.setTranslationX(0f);
-                navSlotPos = targetSlot;
-                placeNavIndicator(targetSlot);
+                if (navIndicatorAnim == null) placeNavIndicator(targetSlot);
             }
             @Override
             public void onAnimationCancel(android.animation.Animator animation) {
@@ -2822,12 +2853,19 @@ public class MainActivity extends Activity {
         }
         navTouchTracking = false;
         navTouchDragging = false;
+        navRubberDragging = false;
+        navPagerDragging = false;
+        navLastTickSlot = -1;
         if (hadMotion) {
+            cancelNavAnim();
             resetScreenViews();
             showOnlyScreenView(screen);
+            navPressed = false;
             if (navIndicator != null) {
+                navIndicator.animate().cancel();
                 navIndicator.setScaleX(1f);
                 navIndicator.setScaleY(1f);
+                navIndicator.setTranslationZ(0f);
             }
             navSlotPos = slotForScreen(screen);
             placeNavIndicator(navSlotPos);
@@ -2891,31 +2929,151 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Light tick like UIImpactFeedbackGenerator(style: .light). */
+    private void lightHaptic() {
+        View target = navBar != null ? navBar : rootView;
+        if (target != null) target.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    private static float rubberBand(float excess, float limit) {
+        if (excess <= 0f) return 0f;
+        return limit * (1f - 1f / (excess / limit + 1f));
+    }
+
+    /** Pill slot past either end, resistant like pulling a rubber band. */
+    private float rubberNavSlot(int curSlot, float dx, float tabWidth) {
+        if (tabWidth <= 0f) return curSlot;
+        float raw = curSlot - dx / tabWidth;
+        if (raw < 0f) return -rubberBand(-raw, 0.35f);
+        if (raw > 2f) return 2f + rubberBand(raw - 2f, 0.35f);
+        return raw;
+    }
+
+    /** Springy press lift: the pill grows a little and its shadow deepens. */
+    private void setNavPressed(boolean pressed) {
+        if (navIndicator == null || navPressed == pressed) return;
+        navPressed = pressed;
+        navIndicator.animate().cancel();
+        if (pressed) {
+            navIndicator.animate()
+                    .scaleX(1.08f).scaleY(1.08f).translationZ(dp(8))
+                    .setDuration(150)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        } else {
+            navIndicator.animate()
+                    .scaleX(1f).scaleY(1f).translationZ(0f)
+                    .setDuration(230)
+                    .setInterpolator(new OvershootInterpolator(1.5f))
+                    .start();
+        }
+    }
+
+    /**
+     * Step response of an under-damped spring (like SwiftUI's
+     * .spring(response: 0.32, dampingFraction: 0.78)). It settles with a
+     * small overshoot instead of easing out flat.
+     */
+    private static final class SpringInterpolator implements Interpolator {
+        private final double omega;
+        private final double zeta;
+        private final double omegaD;
+        private final double durationSec;
+
+        SpringInterpolator(float response, float damping, long durationMs) {
+            omega = 2.0 * Math.PI / Math.max(0.05f, response);
+            zeta = Math.max(0.0001f, damping);
+            omegaD = omega * Math.sqrt(Math.max(0.0, 1.0 - zeta * zeta));
+            durationSec = durationMs / 1000.0;
+        }
+
+        @Override
+        public float getInterpolation(float input) {
+            if (input >= 1f) return 1f;
+            if (input <= 0f) return 0f;
+            double t = input * durationSec;
+            double decay = Math.exp(-zeta * omega * t);
+            double wave = omegaD <= 0.0 ? 1.0
+                    : Math.cos(omegaD * t) + (zeta * omega / omegaD) * Math.sin(omegaD * t);
+            return (float) (1.0 - decay * wave);
+        }
+    }
+
+    /** Snaps the pill to a tab with the iOS-style spring. */
+    private void snapNavIndicator(float target) {
+        if (navIndicator == null) return;
+        cancelNavAnim();
+        final float start = navSlotPos;
+        if (Math.abs(start - target) < 0.0005f) {
+            placeNavIndicator(target);
+            return;
+        }
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(560L);
+        anim.setInterpolator(new SpringInterpolator(0.32f, 0.78f, 560L));
+        anim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            placeNavIndicator(start + (target - start) * f);
+        });
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (navIndicatorAnim != animation) return;
+                navIndicatorAnim = null;
+                placeNavIndicator(target);
+            }
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                if (navIndicatorAnim == animation) navIndicatorAnim = null;
+            }
+        });
+        navIndicatorAnim = anim;
+        anim.start();
+    }
+
     /** Places the pill at a continuous tab position so it follows a swipe. */
     private void placeNavIndicator(float slotPos) {
         if (navIndicator == null) return;
-        if (slotPos < 0f) slotPos = 0f;
-        if (slotPos > 2f) slotPos = 2f;
+        // Rubber-band overshoot from the spring may pass the ends a touch.
+        if (slotPos < -0.35f) slotPos = -0.35f;
+        if (slotPos > 2.35f) slotPos = 2.35f;
         navSlotPos = slotPos;
-        int s0 = Math.min(2, (int) Math.floor(slotPos));
-        int s1 = Math.min(2, s0 + 1);
-        float f = Math.max(0f, Math.min(1f, slotPos - s0));
-        View a = navItemForSlot(s0);
-        View b = navItemForSlot(s1);
-        if (a == null || b == null || a.getWidth() <= 0 || b.getWidth() <= 0
-                || a.getHeight() <= 0) {
+        View first = navItemForSlot(0);
+        View last = navItemForSlot(2);
+        if (first == null || last == null || first.getWidth() <= 0
+                || first.getHeight() <= 0 || last.getWidth() <= 0) {
             // Not measured yet: the nav layout listener places it after layout.
             return;
         }
-        float x = a.getLeft() + (b.getLeft() - a.getLeft()) * f;
-        float w = a.getWidth() + (b.getWidth() - a.getWidth()) * f;
+        float x;
+        float w;
+        View topRef;
+        if (slotPos <= 0f) {
+            topRef = first;
+            w = first.getWidth();
+            x = first.getLeft() + slotPos * w;
+        } else if (slotPos >= 2f) {
+            topRef = last;
+            w = last.getWidth();
+            x = last.getLeft() + (slotPos - 2f) * w;
+        } else {
+            int s0 = (int) Math.floor(slotPos);
+            int s1 = Math.min(2, s0 + 1);
+            float f = Math.max(0f, Math.min(1f, slotPos - s0));
+            View a = navItemForSlot(s0);
+            View b = navItemForSlot(s1);
+            if (a == null || b == null || a.getWidth() <= 0 || b.getWidth() <= 0) return;
+            topRef = a;
+            x = a.getLeft() + (b.getLeft() - a.getLeft()) * f;
+            w = a.getWidth() + (b.getWidth() - a.getWidth()) * f;
+        }
         // Fade while travelling: the pill softens and stretches slightly
         // halfway between two tabs, then sharpens again as it lands.
         float mid = Math.min(1f, Math.abs(slotPos - Math.round(slotPos)) * 2f);
         int extra = Math.round(dp(14) * mid);
         int iw = Math.max(1, Math.round(w)) + extra;
-        int top = a.getTop();
-        int ih = a.getHeight();
+        int top = topRef.getTop();
+        int ih = topRef.getHeight();
         ViewGroup.LayoutParams raw = navIndicator.getLayoutParams();
         if (!(raw instanceof FrameLayout.LayoutParams)) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
@@ -2970,33 +3128,13 @@ public class MainActivity extends Activity {
             pulseNavIndicator();
             return;
         }
-        final float start = navSlotPos;
-        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(300L);
-        anim.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 0.9f, 0.3f, 1f));
-        anim.addUpdateListener(a -> {
-            float f = (float) a.getAnimatedValue();
-            placeNavIndicator(start + (target - start) * f);
-        });
-        anim.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                if (navIndicatorAnim != animation) return;
-                navIndicatorAnim = null;
-                placeNavIndicator(target);
-            }
-            @Override
-            public void onAnimationCancel(android.animation.Animator animation) {
-                if (navIndicatorAnim == animation) navIndicatorAnim = null;
-            }
-        });
-        navIndicatorAnim = anim;
-        anim.start();
+        snapNavIndicator(target);
     }
 
     private void pulseNavIndicator() {
         if (navIndicator == null) return;
         navIndicator.animate().cancel();
+        navIndicator.setTranslationZ(0f);
         navIndicator.setScaleX(1f);
         navIndicator.setScaleY(1f);
         navIndicator.animate()
@@ -3023,6 +3161,8 @@ public class MainActivity extends Activity {
                 navDownX = ev.getX();
                 navDownY = ev.getY();
                 navTouchDragging = false;
+                navRubberDragging = false;
+                navPagerDragging = false;
                 navTouchTracking = true;
                 navVelocity = VelocityTracker.obtain();
                 navVelocity.addMovement(ev);
@@ -3044,6 +3184,21 @@ public class MainActivity extends Activity {
                     if (neighborSlot >= 0 && neighborSlot <= 2
                             && startPagerDrag(dir, dx)) {
                         navTouchDragging = true;
+                        navPagerDragging = true;
+                        navLastTickSlot = curSlot;
+                        return true;
+                    }
+                    // Past the first or last tab there is no page to bring in,
+                    // so the pill stretches after the finger with rubber-band
+                    // resistance and springs back on release.
+                    if (neighborSlot < 0 || neighborSlot > 2) {
+                        cancelNavAnim();
+                        navRubberTabWidth = navRecord != null && navRecord.getWidth() > 0
+                                ? navRecord.getWidth() : dp(112);
+                        navTouchDragging = true;
+                        navRubberDragging = true;
+                        navLastTickSlot = curSlot;
+                        placeNavIndicator(rubberNavSlot(curSlot, dx, navRubberTabWidth));
                         return true;
                     }
                 }
@@ -3067,10 +3222,17 @@ public class MainActivity extends Activity {
     private boolean navTouchEvent(MotionEvent ev) {
         if (!navTouchDragging) return false;
         switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_MOVE: {
                 if (navVelocity != null) navVelocity.addMovement(ev);
-                applyPagerDrag(ev.getX() - navDownX);
+                float dx = ev.getX() - navDownX;
+                if (navRubberDragging) {
+                    placeNavIndicator(rubberNavSlot(slotForScreen(screen), dx,
+                            navRubberTabWidth));
+                } else {
+                    applyPagerDrag(dx);
+                }
                 return true;
+            }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
                 boolean cancelled = ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
@@ -3083,9 +3245,16 @@ public class MainActivity extends Activity {
                     navVelocity.recycle();
                     navVelocity = null;
                 }
+                boolean rubber = navRubberDragging;
                 navTouchDragging = false;
+                navRubberDragging = false;
                 navTouchTracking = false;
-                settlePager(cancelled, dx, vx);
+                navLastTickSlot = -1;
+                if (rubber) {
+                    snapNavIndicator(slotForScreen(screen));
+                } else {
+                    settlePager(cancelled, dx, vx);
+                }
                 return true;
             }
             default:
@@ -3161,6 +3330,8 @@ public class MainActivity extends Activity {
         pagerNeighborScreen = targetScreen;
         pagerDragView = cur;
         pagerNeighborView = next;
+        navRubberDragging = false;
+        navLastTickSlot = curSlot;
         cur.setVisibility(View.VISIBLE);
         next.setVisibility(View.VISIBLE);
         next.bringToFront();
@@ -3179,6 +3350,13 @@ public class MainActivity extends Activity {
         pagerNeighborView.setTranslationX(dx + pagerDir * w);
         float slotPos = slotForScreen(screen) - dx / w;
         placeNavIndicator(slotPos);
+        if (navPagerDragging && navLastTickSlot != -1) {
+            int nearest = Math.max(0, Math.min(2, Math.round(slotPos)));
+            if (nearest != navLastTickSlot) {
+                navLastTickSlot = nearest;
+                lightHaptic();
+            }
+        }
     }
 
     private boolean pagerHandleTouch(MotionEvent ev) {
@@ -3209,11 +3387,13 @@ public class MainActivity extends Activity {
     }
 
     private void settlePager(boolean cancelled, float dx, float vx) {
+        navPagerDragging = false;
         if (pagerDragView == null || pagerNeighborView == null || pagerWidth <= 0) {
             pagerDragging = false;
             pagerDragView = null;
             pagerNeighborView = null;
             pagerNeighborScreen = -1;
+            navLastTickSlot = -1;
             return;
         }
         pagerDragging = false;
@@ -3233,14 +3413,17 @@ public class MainActivity extends Activity {
         final float startNext = pagerNeighborView.getTranslationX();
         final float finalCur = commit ? -pagerDir * w : 0f;
         final float finalNext = commit ? 0f : pagerDir * w;
-        final float startSlot = curSlot - startCur / w;
         final float finalSlot = commit ? slotForScreen(targetScreen) : curSlot;
         final View curView = pagerDragView;
         final View nextView = pagerNeighborView;
         float remaining = Math.abs(finalCur - startCur) / w;
         long duration = (long) Math.max(170, Math.min(340, 170 + 190 * remaining));
         cancelPagerAnim();
-        cancelNavAnim();
+        // The pill follows its own spring with the slight overshoot; the pages
+        // keep their smooth ease so no gap opens up behind them.
+        snapNavIndicator(finalSlot);
+        if (commit && navLastTickSlot != finalSlot) lightHaptic();
+        navLastTickSlot = -1;
         final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
         anim.setDuration(duration);
         anim.setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0.85f, 0.25f, 1f));
@@ -3248,8 +3431,6 @@ public class MainActivity extends Activity {
             float f = (float) a.getAnimatedValue();
             curView.setTranslationX(startCur + (finalCur - startCur) * f);
             nextView.setTranslationX(startNext + (finalNext - startNext) * f);
-            navSlotPos = startSlot + (finalSlot - startSlot) * f;
-            placeNavIndicator(navSlotPos);
         });
         anim.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
@@ -3261,8 +3442,7 @@ public class MainActivity extends Activity {
                 curView.setTranslationX(0f);
                 nextView.setAlpha(1f);
                 nextView.setTranslationX(0f);
-                navSlotPos = finalSlot;
-                placeNavIndicator(finalSlot);
+                if (navIndicatorAnim == null) placeNavIndicator(finalSlot);
                 if (commit) {
                     curView.setVisibility(View.GONE);
                     nextView.setVisibility(View.VISIBLE);
