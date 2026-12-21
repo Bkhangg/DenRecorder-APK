@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
     private View quickStartFill;
     private TextView quickStartLabel;
     private ImageView quickStartIcon;
+    private boolean quickOverlayArmed;
     private Runnable quickHoldRunnable;
     private boolean quickHoldActive;
     private boolean quickArmed;
@@ -3171,6 +3172,9 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_MOVE: {
                 if (navTouchDragging) return true;
                 if (!navTouchTracking) return false;
+                // Holding "Record" starts the quick-record overlay and its
+                // slide; leave every move of that gesture to the nav item.
+                if (quickHoldActive) return false;
                 if (pagerAnim != null && pagerAnim.isRunning()) return false;
                 if (navVelocity != null) navVelocity.addMovement(ev);
                 float dx = ev.getX() - navDownX;
@@ -3559,6 +3563,13 @@ public class MainActivity extends Activity {
                                 || uiStartPending || updateDownloading) return;
                         quickHoldActive = true;
                         quickArmed = false;
+                        // The held tab pops up with a spring while the overlay
+                        // lifts out above it and the pill keeps its deep shadow.
+                        target.animate().cancel();
+                        target.animate().scaleX(1.06f).scaleY(1.06f)
+                                .setDuration(190)
+                                .setInterpolator(new OvershootInterpolator(2.2f))
+                                .start();
                         showQuickStartOverlay();
                         target.performHapticFeedback(
                                 android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -3573,6 +3584,8 @@ public class MainActivity extends Activity {
                         if (quickHoldRunnable != null && Math.hypot(dx, dy) > touchSlop) {
                             handler.removeCallbacks(quickHoldRunnable);
                             quickHoldRunnable = null;
+                            v.animate().cancel();
+                            v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
                         }
                         return true;
                     }
@@ -3646,13 +3659,23 @@ public class MainActivity extends Activity {
 
     private void showQuickStartOverlay() {
         if (quickStartOverlay == null) return;
+        quickOverlayArmed = false;
         quickStartOverlay.animate().cancel();
         quickStartOverlay.setVisibility(View.VISIBLE);
         quickStartOverlay.setAlpha(0f);
-        quickStartOverlay.setTranslationY(dp(12));
-        quickStartOverlay.animate().alpha(1f).translationY(0f).setDuration(180)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        quickStartOverlay.setTranslationY(dp(14));
+        quickStartOverlay.setTranslationX(0f);
+        quickStartOverlay.setTranslationZ(0f);
+        quickStartOverlay.setScaleX(0.86f);
+        quickStartOverlay.setScaleY(0.86f);
         updateQuickStartOverlay(0f);
+        // Springs up out of the bar with a deeper shadow, like a held control.
+        quickStartOverlay.animate()
+                .alpha(1f).translationY(0f)
+                .scaleX(1f).scaleY(1f)
+                .setDuration(280)
+                .setInterpolator(new OvershootInterpolator(2.0f))
+                .start();
     }
 
     private void updateQuickStartOverlay(float progress) {
@@ -3666,8 +3689,23 @@ public class MainActivity extends Activity {
             quickStartFill.setLayoutParams(raw);
         }
         quickStartFill.setAlpha(0.18f + 0.20f * progress);
+        // The overlay itself leans toward the finger and lifts as it fills.
+        quickStartOverlay.setTranslationX(dp(8) * progress);
+        quickStartOverlay.setTranslationZ(dp(6) * progress);
 
         boolean armed = progress >= 1f;
+        if (armed != quickOverlayArmed) {
+            quickOverlayArmed = armed;
+            quickStartOverlay.animate().cancel();
+            quickStartOverlay.setAlpha(1f);
+            quickStartOverlay.setTranslationY(0f);
+            quickStartOverlay.animate()
+                    .scaleX(armed ? 1.04f : 1f).scaleY(armed ? 1.04f : 1f)
+                    .setDuration(armed ? 120 : 170)
+                    .setInterpolator(armed ? new OvershootInterpolator(2.4f)
+                            : new DecelerateInterpolator())
+                    .start();
+        }
         int textRes = armed ? R.string.quick_slide_armed : R.string.quick_slide_hint;
         String text = getString(textRes);
         if (quickStartLabel != null && !text.contentEquals(quickStartLabel.getText())) {
@@ -3699,9 +3737,14 @@ public class MainActivity extends Activity {
                     .withEndAction(() -> {
                         if (quickStartOverlay != null && !quickHoldActive) {
                             quickStartOverlay.setVisibility(View.GONE);
+                            quickStartOverlay.setTranslationX(0f);
+                            quickStartOverlay.setTranslationZ(0f);
+                            quickStartOverlay.setScaleX(1f);
+                            quickStartOverlay.setScaleY(1f);
                         }
                     }).start();
         }
+        quickOverlayArmed = false;
         if (quickStartFill != null) {
             ViewGroup.LayoutParams raw = quickStartFill.getLayoutParams();
             raw.width = 0;
