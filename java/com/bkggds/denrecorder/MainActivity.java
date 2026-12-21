@@ -267,6 +267,11 @@ public class MainActivity extends Activity {
     private boolean pagerDragging;
     private float pagerDownX;
     private float pagerDownY;
+    private boolean navTouchTracking;
+    private boolean navTouchDragging;
+    private float navDownX;
+    private float navDownY;
+    private VelocityTracker navVelocity;
     private float pagerWidth;
     private int pagerDir;
     private int pagerNeighborScreen = -1;
@@ -746,7 +751,16 @@ public class MainActivity extends Activity {
         navWrap.addView(navShadow,
                 new FrameLayout.LayoutParams(dp(392), dp(102), Gravity.CENTER));
 
-        navBar = new FrameLayout(this);
+        navBar = new FrameLayout(this) {
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent ev) {
+                return navTouchIntercept(ev) || super.onInterceptTouchEvent(ev);
+            }
+            @Override
+            public boolean onTouchEvent(MotionEvent ev) {
+                return navTouchEvent(ev) || super.onTouchEvent(ev);
+            }
+        };
         navBar.setBackground(round(NAV, 35, BORDER));
         navWrap.addView(navBar, new FrameLayout.LayoutParams(dp(360), WRAP, Gravity.CENTER));
 
@@ -2802,6 +2816,12 @@ public class MainActivity extends Activity {
             pagerVelocity.recycle();
             pagerVelocity = null;
         }
+        if (navVelocity != null) {
+            navVelocity.recycle();
+            navVelocity = null;
+        }
+        navTouchTracking = false;
+        navTouchDragging = false;
         if (hadMotion) {
             resetScreenViews();
             showOnlyScreenView(screen);
@@ -2889,7 +2909,11 @@ public class MainActivity extends Activity {
         }
         float x = a.getLeft() + (b.getLeft() - a.getLeft()) * f;
         float w = a.getWidth() + (b.getWidth() - a.getWidth()) * f;
-        int iw = Math.max(1, Math.round(w));
+        // Fade while travelling: the pill softens and stretches slightly
+        // halfway between two tabs, then sharpens again as it lands.
+        float mid = Math.min(1f, Math.abs(slotPos - Math.round(slotPos)) * 2f);
+        int extra = Math.round(dp(14) * mid);
+        int iw = Math.max(1, Math.round(w)) + extra;
         int top = a.getTop();
         int ih = a.getHeight();
         ViewGroup.LayoutParams raw = navIndicator.getLayoutParams();
@@ -2900,8 +2924,37 @@ public class MainActivity extends Activity {
         if (lp.height != ih) { lp.height = ih; changed = true; }
         if (lp.topMargin != top) { lp.topMargin = top; changed = true; }
         if (changed) navIndicator.setLayoutParams(lp);
-        navIndicator.setTranslationX(x);
+        navIndicator.setTranslationX(x - extra / 2f);
+        navIndicator.setAlpha(1f - 0.52f * mid);
+        // Icons and labels crossfade between faint and active while the pill
+        // passes them, so the switch follows the gesture instead of jumping.
+        for (int s = 0; s <= 2; s++) {
+            float act = 1f - Math.min(1f, Math.abs(slotPos - s));
+            act = act * act * (3f - 2f * act);
+            int color = blendNavigationColor(FAINT, TEXT, act);
+            View item = navItemForSlot(s);
+            if (item instanceof LinearLayout
+                    && ((LinearLayout) item).getChildCount() >= 2) {
+                LinearLayout row = (LinearLayout) item;
+                if (row.getChildAt(0) instanceof ImageView) {
+                    ((ImageView) row.getChildAt(0)).setColorFilter(color);
+                }
+                if (row.getChildAt(1) instanceof TextView) {
+                    ((TextView) row.getChildAt(1)).setTextColor(color);
+                }
+            }
+        }
         navIndicatorReady = true;
+    }
+
+    private static int blendNavigationColor(int from, int to, float t) {
+        if (t <= 0f) return from;
+        if (t >= 1f) return to;
+        int a = (int) (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
+        int r = (int) (Color.red(from) + (Color.red(to) - Color.red(from)) * t);
+        int g = (int) (Color.green(from) + (Color.green(to) - Color.green(from)) * t);
+        int b = (int) (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
+        return Color.argb(a, r, g, b);
     }
 
     /** Slides the active pill behind the picked navigation item. */
@@ -2947,16 +3000,98 @@ public class MainActivity extends Activity {
         navIndicator.setScaleX(1f);
         navIndicator.setScaleY(1f);
         navIndicator.animate()
-                .scaleX(1.04f).scaleY(1.04f).setDuration(90)
+                .scaleX(1.05f).scaleY(1.05f).alpha(0.55f).setDuration(95)
                 .withEndAction(() -> {
                     if (navIndicator != null) {
-                        navIndicator.animate().scaleX(1f).scaleY(1f).setDuration(150).start();
+                        navIndicator.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(190).start();
                     }
                 })
                 .start();
     }
 
     // ---------- Swipe between the three screens ----------
+
+    /** Horizontal swipe started on the floating bottom bar itself. */
+    private boolean navTouchIntercept(MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (navVelocity != null) {
+                    navVelocity.recycle();
+                    navVelocity = null;
+                }
+                navDownX = ev.getX();
+                navDownY = ev.getY();
+                navTouchDragging = false;
+                navTouchTracking = true;
+                navVelocity = VelocityTracker.obtain();
+                navVelocity.addMovement(ev);
+                return false;
+            case MotionEvent.ACTION_MOVE: {
+                if (navTouchDragging) return true;
+                if (!navTouchTracking) return false;
+                if (pagerAnim != null && pagerAnim.isRunning()) return false;
+                if (navVelocity != null) navVelocity.addMovement(ev);
+                float dx = ev.getX() - navDownX;
+                float dy = ev.getY() - navDownY;
+                if (pagerTouchSlop <= 0) {
+                    pagerTouchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+                }
+                if (Math.abs(dx) > pagerTouchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                    int curSlot = slotForScreen(screen);
+                    int dir = dx < 0 ? 1 : -1;
+                    int neighborSlot = curSlot + dir;
+                    if (neighborSlot >= 0 && neighborSlot <= 2
+                            && startPagerDrag(dir, dx)) {
+                        navTouchDragging = true;
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (!navTouchDragging) {
+                    navTouchTracking = false;
+                    if (navVelocity != null) {
+                        navVelocity.recycle();
+                        navVelocity = null;
+                    }
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private boolean navTouchEvent(MotionEvent ev) {
+        if (!navTouchDragging) return false;
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE:
+                if (navVelocity != null) navVelocity.addMovement(ev);
+                applyPagerDrag(ev.getX() - navDownX);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                boolean cancelled = ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                float dx = ev.getX() - navDownX;
+                float vx = 0f;
+                if (navVelocity != null) {
+                    navVelocity.addMovement(ev);
+                    navVelocity.computeCurrentVelocity(1000);
+                    vx = navVelocity.getXVelocity();
+                    navVelocity.recycle();
+                    navVelocity = null;
+                }
+                navTouchDragging = false;
+                navTouchTracking = false;
+                settlePager(cancelled, dx, vx);
+                return true;
+            }
+            default:
+                return true;
+        }
+    }
 
     private boolean pagerInterceptTouch(MotionEvent ev) {
         switch (ev.getActionMasked()) {
