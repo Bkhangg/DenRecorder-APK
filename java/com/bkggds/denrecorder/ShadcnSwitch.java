@@ -90,7 +90,11 @@ final class ShadcnSwitch extends View {
     }
 
     void setChecked(boolean value, boolean animate) {
-        if (checked == value && animator == null) {
+        if (checked == value) {
+            // A listener often echoes the new state back (animate=false) right
+            // after the tap: let the running animation finish instead of
+            // snapping the thumb to its end.
+            if (animator != null) return;
             progress = value ? 1f : 0f;
             motion = 0f;
             invalidate();
@@ -111,14 +115,15 @@ final class ShadcnSwitch extends View {
             return;
         }
         animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(240L);
-        // A gentle ease-out curve, with the thumb stretching a little mid-slide
-        // so the flip feels fluid instead of mechanical.
-        animator.setInterpolator(new PathInterpolator(0.22f, 0.8f, 0.28f, 1f));
+        // iOS-like spring: a smooth ease with the thumb stretching into a
+        // capsule while it travels, then settling back into a circle.
+        animator.setDuration(300L);
+        animator.setInterpolator(new PathInterpolator(0.3f, 0.72f, 0f, 1f));
         animator.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();
             progress = start + (target - start) * f;
-            motion = (float) Math.sin(Math.PI * f);
+            float stretchPhase = Math.min(1f, f * 1.06f);
+            motion = (float) Math.pow(Math.sin(Math.PI * stretchPhase), 0.85);
             invalidate();
         });
         animator.addListener(new android.animation.AnimatorListenerAdapter() {
@@ -204,8 +209,8 @@ final class ShadcnSwitch extends View {
         float cy = top + h / 2f;
         // While the thumb slides it stretches sideways, and a press makes it
         // swell a touch; both settle back to the plain round thumb.
-        float halfW = thumbRadius * (1f + 0.20f * motion) * (1f + 0.05f * press);
-        float halfH = thumbRadius * (1f + 0.03f * press);
+        float halfW = thumbRadius * (1f + 0.24f * motion) * (1f + 0.06f * press);
+        float halfH = thumbRadius * (1f + 0.035f * press);
         rect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
 
         // Soft little shadow below the thumb.

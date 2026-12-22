@@ -9,13 +9,13 @@
 
 <p align="center">
   <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/latest"><img src="https://img.shields.io/github/v/release/Bkhangg/DenRecorder-APK?style=for-the-badge&label=Latest%20release&color=18181b" alt="Latest release" /></a>
-  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.18/DenRecorder-1.11.18.apk"><img src="https://img.shields.io/badge/Download-APK%20v1.11.18-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Download DenRecorder 1.11.18 APK" /></a>
+  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.32/DenRecorder-1.11.32.apk"><img src="https://img.shields.io/badge/Download-APK%20v1.11.32-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Download DenRecorder 1.11.32 APK" /></a>
   <img src="https://img.shields.io/badge/Android-8%20–%2017-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8 to 17" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-71717a?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.18/DenRecorder-1.11.18.apk"><strong>⬇️ Download APK v1.11.18</strong></a>
+  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.32/DenRecorder-1.11.32.apk"><strong>⬇️ Download APK v1.11.32</strong></a>
   ·
   <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/latest"><strong>All releases</strong></a>
 </p>
@@ -36,7 +36,7 @@
 
 ## English
 
-DenRecorder is a lightweight, free Android screen recorder and screen capture APK for Android 5.1 (API 22) through Android 17 (API 37). It records the whole screen or a selected area with the device audio, the microphone, both mixed together or no sound, straight from Android's own hardware MediaCodec encoders. It is written in plain Java against the Android framework, so the APK stays small (about 636 KB, including the Shizuku client behind the beta Xiaomi Super Island feature). No root, no ads and no tracking.
+DenRecorder is a lightweight, free Android screen recorder and screen capture APK for Android 5.1 (API 22) through Android 17 (API 37). It records the whole screen or a selected area with the device audio, the microphone, both mixed together or no sound, straight from Android's own hardware MediaCodec encoders. It is written in plain Java against the Android framework, so the APK stays small (about 677 KB, including the Shizuku client behind the beta Xiaomi Super Island feature). No root, no ads and no tracking.
 
 ### What's new in 1.11.18
 
@@ -97,11 +97,11 @@ DenRecorder is a lightweight, free Android screen recorder and screen capture AP
 
 ### Install
 
-1. Tap the **Download APK v1.11.18** badge above, or download `DenRecorder-1.11.18.apk` from [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
+1. Tap the **Download APK v1.11.32** badge above, or download `DenRecorder-1.11.32.apk` from [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
 2. Open it on the phone and allow installing apps from that source if asked.
 3. Open DenRecorder, allow the permissions it asks for, and optionally let it add the Quick Settings tile.
 
-**SHA-256:** `3003b507ef45e79945577a4783eb0951c95a39861a3ca4ccbbefb7e52c61b62d`
+**SHA-256:** `25bbc8bd8b6fd19565e5bf45bf76d9773328d3137fbd6d516ceeac1154c63ccf`
 
 ### Permissions
 
@@ -120,7 +120,7 @@ Requirements: a JDK 17+, Android SDK build-tools (`aapt2`, `d8`, `apksigner`) an
 
 ```bash
 export ANDROID_HOME=$HOME/android-sdk   # folder with android-37.0/android.jar and build-tools
-./build.sh                              # writes build/DenRecorder-1.11.18.apk
+./build.sh                              # writes build/DenRecorder-1.11.32.apk
 ```
 
 `app.properties` holds `versionCode`, `versionName` and `minSdk`. The first build creates a signing key in `~/.denrecorder-keys` and reuses it afterwards.
@@ -156,8 +156,8 @@ release/                old APKs kept for reference
 ### Technical details
 
 - Package: `com.bkggds.denrecorder`
-- Version: `1.11.18` (versionCode 169)
-- Size: 655,080 bytes (~640 KB)
+- Version: `1.11.32` (versionCode 183)
+- Size: 693,541 bytes (~677 KB)
 - Minimum Android: 5.1 (API 22) · supported and tested from Android 8 (API 26) to Android 17 (API 37)
 - Compile / target SDK: 37 (Android 17)
 - ABIs: universal — pure Java, no native `.so` libraries (installs on 32-bit and 64-bit devices)
@@ -174,10 +174,10 @@ Made with ♥ by BKggDs
 
 ## Tiếng Việt
 
-DenRecorder quay toàn bộ màn hình (kèm âm thanh thiết bị, micrô, cả hai hoặc không âm thanh) bằng chính bộ mã hóa của Android. Ứng dụng viết bằng Java thuần trên Android framework nên APK rất nhẹ (khoảng 636 KB, đã gồm thư viện Shizuku cho tính năng đảo beta).
+DenRecorder quay toàn bộ màn hình (kèm âm thanh thiết bị, micrô, cả hai hoặc không âm thanh) bằng chính bộ mã hóa của Android. Ứng dụng viết bằng Java thuần trên Android framework nên APK rất nhẹ (khoảng 677 KB, đã gồm thư viện Shizuku cho tính năng đảo beta).
 
 <p align="center">
-  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.18/DenRecorder-1.11.18.apk"><img src="https://img.shields.io/badge/Tải%20APK-v1.11.18-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Tải DenRecorder 1.11.18 APK" /></a>
+  <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.32/DenRecorder-1.11.32.apk"><img src="https://img.shields.io/badge/Tải%20APK-v1.11.32-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Tải DenRecorder 1.11.32 APK" /></a>
 </p>
 
 ### Có gì mới trong 1.11.18
@@ -239,11 +239,11 @@ DenRecorder quay toàn bộ màn hình (kèm âm thanh thiết bị, micrô, c�
 
 ### Cài đặt
 
-1. Bấm badge **Tải APK v1.11.18** ở trên, hoặc tải `DenRecorder-1.11.18.apk` ở mục [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
+1. Bấm badge **Tải APK v1.11.32** ở trên, hoặc tải `DenRecorder-1.11.32.apk` ở mục [Releases](https://github.com/Bkhangg/DenRecorder-APK/releases/latest).
 2. Mở file trên điện thoại và cho phép cài đặt từ nguồn đó nếu được hỏi.
 3. Mở DenRecorder, cấp quyền khi được hỏi, có thể thêm nút vào Trung tâm điều khiển.
 
-**SHA-256:** `3003b507ef45e79945577a4783eb0951c95a39861a3ca4ccbbefb7e52c61b62d`
+**SHA-256:** `25bbc8bd8b6fd19565e5bf45bf76d9773328d3137fbd6d516ceeac1154c63ccf`
 
 ### Quyền ứng dụng
 
@@ -262,7 +262,7 @@ Cần JDK 17+, Android SDK build-tools (`aapt2`, `d8`, `apksigner`) và `platfor
 
 ```bash
 export ANDROID_HOME=$HOME/android-sdk
-./build.sh            # tạo build/DenRecorder-1.11.18.apk
+./build.sh            # tạo build/DenRecorder-1.11.32.apk
 ```
 
 `app.properties` chứa `versionCode`, `versionName`, `minSdk`.
@@ -270,8 +270,8 @@ export ANDROID_HOME=$HOME/android-sdk
 ### Thông tin kỹ thuật
 
 - Package: `com.bkggds.denrecorder`
-- Phiên bản: `1.11.18` (versionCode 169)
-- Dung lượng: 655.080 bytes (~640 KB)
+- Phiên bản: `1.11.32` (versionCode 183)
+- Dung lượng: 693.541 bytes (~677 KB)
 - Yêu cầu: Android 5.1 trở lên (minSdk 22) · hỗ trợ từ Android 8 (API 26) đến Android 17 (API 37)
 - Compile / target SDK: 37 (Android 17)
 - ABI: universal — Java thuần, không có thư viện native `.so` (cài được trên máy 32-bit lẫn 64-bit)

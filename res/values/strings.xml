@@ -21,7 +21,27 @@
     <string name="tab_shizuku">Shizuku</string>
     <string name="tab_beta">Beta</string>
     <string name="tab_about">About</string>
-    <string name="row_shizuku">Shizuku</string>
+    <string name="group_interface">INTERFACE</string>
+    <string name="group_storage">STORAGE &amp; BEHAVIOUR</string>
+    <string name="group_system">SYSTEM</string>
+    <string name="group_quality">QUALITY</string>
+    <string name="group_frame">FRAME</string>
+    <string name="group_encode">ENCODING &amp; PERFORMANCE</string>
+    <string name="group_before">BEFORE RECORDING</string>
+    <string name="group_shizuku_service">SHIZUKU SERVICE</string>
+    <string name="group_island">ISLAND (SUPER ISLAND)</string>
+    <string name="value_mb_per_min">~%1$d MB/min</string>
+    <string name="value_mbps_with_size">%1$d Mbps · ~%2$d MB/min</string>
+    <string name="group_audio">AUDIO</string>
+    <string name="group_drawing">DRAWING ON SCREEN</string>
+    <string name="group_shizuku">SHIZUKU</string>
+    <string name="settings_search">Search settings</string>
+    <string name="settings_search_hint">Type a setting name…</string>
+    <string name="settings_search_empty">No setting matches.</string>
+    <string name="settings_search_close">Close</string>
+    <string name="settings_info_title">About settings</string>
+    <string name="settings_info_body">Tabs at the top switch between the parts of the app. Every row shows its current value; tap it to change it, or use the search icon to jump straight to a setting.</string>
+    <string name="row_shizuku">Shizuku status</string>
     <string name="row_screen_off">When the screen turns off</string>
     <string name="title_screen_off">Screen off while recording</string>
     <string name="screen_off_stop">Stop and save</string>
@@ -109,7 +129,7 @@
     <string name="update_permission_no_settings">This phone has no \u201cInstall unknown apps\u201d screen; allow it in Android settings for DenRecorder.</string>
     <string name="action_ok">OK</string>
 
-    <string name="row_orientation">Screen orientation</string>
+    <string name="row_orientation">Orientation</string>
 
     <string name="row_performance">Game performance</string>
     <string name="performance_on">Game priority · native 60 fps</string>
@@ -174,6 +194,8 @@
     <string name="draw_color_white">White</string>
     <string name="draw_color_black">Black</string>
     <string name="select_recordings">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="clear_selection">Clear</string>
     <string name="selected_count">%1$d selected</string>
     <string name="delete_selected">Delete (%1$d)</string>
     <string name="delete_selected_title">Delete %1$d videos?</string>
@@ -237,7 +259,7 @@
     <string name="status_ready">Ready · saved to %1$s</string>
     <string name="status_saving">Saving video…</string>
     <string name="status_stopping">Stopping…</string>
-    <string name="status_allow_capture">Allow screen capture to start…</string>
+    <string name="status_allow_capture">Allow capture…</string>
     <string name="status_capture_denied">Screen capture permission denied</string>
     <string name="status_capture_unavailable">Screen capture is not available on this device</string>
     <string name="status_starting">Starting recording…</string>
@@ -250,6 +272,22 @@
     <string name="status_tile_failed">Add it from Control Center › Edit tiles</string>
     <string name="status_folder_changed">New recordings go to %1$s</string>
     <string name="hint_home">Resolution, frame rate (up to 120 fps), quality and codec live in Settings. The floating bar below switches between recording, your videos and settings.</string>
+    <string name="home_status_ready">Ready</string>
+    <string name="home_info_title">About</string>
+    <string name="home_config_eyebrow">CURRENT SETUP</string>
+    <string name="home_change">Change</string>
+    <string name="home_storage_left">~%1$s GB free (~%2$d h recording)</string>
+    <string name="home_audio">Audio</string>
+    <string name="home_speed">Speed</string>
+    <string name="home_orientation">Orientation</string>
+    <string name="home_countdown">Countdown</string>
+    <string name="home_audio_internal">Device audio</string>
+    <string name="home_audio_internal_mic">Device + mic</string>
+    <string name="home_audio_mic">Microphone</string>
+    <string name="home_audio_none">Off</string>
+    <string name="preset_light">Light</string>
+    <string name="preset_balanced">Balanced</string>
+    <string name="preset_game">Game 120</string>
     <string name="hint_recordings">Recordings made with DenRecorder. Tap one to play it, hold it to play, share, rename or delete, or use Select to delete several. New videos go to %1$s.</string>
 
     <string name="title_resolution">Resolution</string>
@@ -385,12 +423,25 @@
     <string name="island_recording">Recording</string>
     <string name="island_paused">Paused</string>
 
-    <string name="row_island_mode">Show island</string>
-    <string name="title_island_mode">When to show the island</string>
-    <string name="island_mode_pull">Hidden</string>
-    <string name="island_mode_always">Always visible</string>
+    <string name="row_island_mode">When not recording</string>
+    <string name="title_island_mode">Island when not recording</string>
+    <string name="island_mode_pull">Auto hide</string>
+    <string name="island_mode_always">Always show</string>
 
-    <string name="recordings_search">Search recordings</string>
+    <string name="recordings_search">Search recordings...</string>
+    <string name="recordings_info_title">About recordings</string>
+    <string name="recording_more_actions">More options</string>
+    <string name="filter_all_count">All (%1$d)</string>
+    <string name="filter_today">Today</string>
+    <string name="filter_landscape">Landscape</string>
+    <string name="filter_portrait">Portrait</string>
+    <string name="filter_short">Short clip</string>
+    <string name="sort_short_newest">Newest</string>
+    <string name="sort_short_oldest">Oldest</string>
+    <string name="sort_short_largest">Largest</string>
+    <string name="sort_short_smallest">Smallest</string>
+    <string name="sort_short_longest">Longest</string>
+    <string name="sort_short_shortest">Shortest</string>
     <string name="recordings_no_match">No matching recordings found.</string>
     <string name="sort_title">Sort recordings</string>
     <string name="sort_newest">Newest first</string>
@@ -414,12 +465,12 @@
     <string name="aspect_original">Original · no black bars</string>
     <string name="aspect_16_9">Force 16:9 · black bars</string>
     <string name="value_native_16_9">Native 16:9 · %1$s</string>
-    <string name="row_sample_rate">Audio sample rate</string>
+    <string name="row_sample_rate">Sample rate</string>
     <string name="hint_sample_rate">48 kHz is the usual choice for video. Pick 44.1 kHz if your device or audio source needs it.</string>
     <string name="title_sample_rate">Audio sample rate</string>
     <string name="value_sample_rate_48000">48 kHz</string>
     <string name="value_sample_rate_44100">44.1 kHz</string>
-    <string name="row_countdown">Countdown before recording</string>
+    <string name="row_countdown">Countdown</string>
     <string name="hint_countdown">When turned on, a 3-2-1 countdown appears on screen before recording starts, so you have a moment to get ready.</string>
     <string name="title_countdown">Countdown before recording</string>
     <string name="value_countdown_off">Off</string>
@@ -427,7 +478,7 @@
     <string name="countdown_title">Recording in</string>
     <string name="countdown_toast">Recording starts in %1$d…</string>
     <!-- Interface scale and permission rows -->
-    <string name="section_permissions">Permissions</string>
+    <string name="section_permissions">App permissions</string>
     <string name="row_ui_scale">Interface size</string>
     <string name="title_ui_scale">Interface size</string>
     <string name="value_ui_scale">%1$d%%</string>

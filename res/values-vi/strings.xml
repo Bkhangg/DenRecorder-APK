@@ -14,14 +14,34 @@
     <string name="section_audio">ÂM THANH</string>
     <string name="section_general">CHUNG</string>
     <string name="section_about">THÔNG TIN</string>
-    <string name="tab_capture">Chất lượng</string>
+    <string name="tab_capture">Ghi hình</string>
     <string name="tab_audio">Âm thanh</string>
     <string name="tab_general">Chung</string>
     <string name="tab_draw">Vẽ</string>
     <string name="tab_shizuku">Shizuku</string>
     <string name="tab_beta">Beta</string>
     <string name="tab_about">Thông tin</string>
-    <string name="row_shizuku">Shizuku</string>
+    <string name="group_interface">GIAO DIỆN</string>
+    <string name="group_storage">LƯU TRỮ &amp; HÀNH VI</string>
+    <string name="group_system">HỆ THỐNG</string>
+    <string name="group_quality">CHẤT LƯỢNG</string>
+    <string name="group_frame">KHUNG HÌNH</string>
+    <string name="group_encode">MÃ HÓA &amp; HIỆU NĂNG</string>
+    <string name="group_before">TRƯỚC KHI QUAY</string>
+    <string name="group_shizuku_service">DỊCH VỤ SHIZUKU</string>
+    <string name="group_island">HIỂN THỊ ĐẢO (SUPER ISLAND)</string>
+    <string name="value_mb_per_min">~%1$d MB/phút</string>
+    <string name="value_mbps_with_size">%1$d Mbps · ~%2$d MB/phút</string>
+    <string name="group_audio">ÂM THANH</string>
+    <string name="group_drawing">VẼ TRÊN MÀN HÌNH</string>
+    <string name="group_shizuku">SHIZUKU</string>
+    <string name="settings_search">Tìm trong cài đặt</string>
+    <string name="settings_search_hint">Nhập tên cài đặt…</string>
+    <string name="settings_search_empty">Không có cài đặt nào khớp.</string>
+    <string name="settings_search_close">Đóng</string>
+    <string name="settings_info_title">Giới thiệu cài đặt</string>
+    <string name="settings_info_body">Các tab ở trên chia ứng dụng thành từng phần. Mỗi dòng hiện giá trị đang dùng; chạm để đổi, hoặc dùng nút tìm kiếm để nhảy thẳng tới một cài đặt.</string>
+    <string name="row_shizuku">Trạng thái Shizuku</string>
     <string name="row_screen_off">Khi tắt màn hình</string>
     <string name="title_screen_off">Tắt màn hình khi đang quay</string>
     <string name="screen_off_stop">Dừng và lưu</string>
@@ -80,7 +100,7 @@
     <string name="row_battery">Sử dụng pin</string>
     <string name="row_tile">Nút quay nhanh</string>
     <string name="row_language">Ngôn ngữ</string>
-    <string name="row_storage">Lưu vào</string>
+    <string name="row_storage">Lưu tại</string>
     <string name="row_version">Phiên bản</string>
     <string name="row_updates">Cập nhật</string>
     <string name="hint_updates">DenRecorder tự kiểm tra bản mới trên GitHub khi mở và trong lúc dùng app. Bản cập nhật được tải và cài ngay tại đây; Android sẽ hỏi một lần trước khi cài.</string>
@@ -109,7 +129,7 @@
     <string name="update_permission_no_settings">Điện thoại không có màn hình \u201cCài đặt ứng dụng không rõ nguồn gốc\u201d; hãy bật quyền này cho DenRecorder trong Cài đặt Android.</string>
     <string name="action_ok">OK</string>
 
-    <string name="row_orientation">Hướng màn hình</string>
+    <string name="row_orientation">Hướng quay</string>
 
     <string name="row_performance">Hiệu năng khi chơi game</string>
     <string name="performance_on">Ưu tiên game · 60 fps gốc</string>
@@ -174,6 +194,8 @@
     <string name="draw_color_white">Trắng</string>
     <string name="draw_color_black">Đen</string>
     <string name="select_recordings">Chọn</string>
+    <string name="select_all">Chọn tất cả</string>
+    <string name="clear_selection">Bỏ chọn</string>
     <string name="selected_count">Đã chọn %1$d</string>
     <string name="delete_selected">Xóa (%1$d)</string>
     <string name="delete_selected_title">Xóa %1$d video?</string>
@@ -237,7 +259,7 @@
     <string name="status_ready">Sẵn sàng · lưu trong %1$s</string>
     <string name="status_saving">Đang lưu video…</string>
     <string name="status_stopping">Đang dừng…</string>
-    <string name="status_allow_capture">Cho phép quay màn hình để bắt đầu…</string>
+    <string name="status_allow_capture">Cho phép quay…</string>
     <string name="status_capture_denied">Bạn đã từ chối quyền quay màn hình</string>
     <string name="status_capture_unavailable">Thiết bị không hỗ trợ quay màn hình</string>
     <string name="status_starting">Đang bắt đầu quay…</string>
@@ -250,6 +272,22 @@
     <string name="status_tile_failed">Thêm trong Trung tâm điều khiển › Sửa nút</string>
     <string name="status_folder_changed">Video mới sẽ lưu vào %1$s</string>
     <string name="hint_home">Độ phân giải, tốc độ khung hình (tới 120 fps), chất lượng và bộ mã hóa nằm trong Cài đặt. Thanh nổi bên dưới để chuyển giữa quay, bản ghi và cài đặt.</string>
+    <string name="home_status_ready">Sẵn sàng</string>
+    <string name="home_info_title">Giới thiệu</string>
+    <string name="home_config_eyebrow">CẤU HÌNH HIỆN TẠI</string>
+    <string name="home_change">Đổi</string>
+    <string name="home_storage_left">Còn ~%1$s GB (~%2$d giờ quay)</string>
+    <string name="home_audio">Âm thanh</string>
+    <string name="home_speed">Tốc độ</string>
+    <string name="home_orientation">Hướng quay</string>
+    <string name="home_countdown">Đếm ngược</string>
+    <string name="home_audio_internal">Trong máy</string>
+    <string name="home_audio_internal_mic">Máy + mic</string>
+    <string name="home_audio_mic">Micrô</string>
+    <string name="home_audio_none">Tắt</string>
+    <string name="preset_light">Nhẹ</string>
+    <string name="preset_balanced">Cân bằng</string>
+    <string name="preset_game">Game 120</string>
     <string name="hint_recordings">Các bản ghi của DenRecorder. Chạm để xem, giữ để xem/chia sẻ/đổi tên/xóa, hoặc bấm Chọn để xóa nhiều video. Video mới lưu vào %1$s.</string>
 
     <string name="title_resolution">Độ phân giải</string>
@@ -385,12 +423,25 @@
     <string name="island_recording">Đang quay</string>
     <string name="island_paused">Tạm dừng</string>
 
-    <string name="row_island_mode">Hiện đảo</string>
-    <string name="title_island_mode">Khi nào hiện đảo</string>
-    <string name="island_mode_pull">Ẩn</string>
+    <string name="row_island_mode">Khi không quay</string>
+    <string name="title_island_mode">Đảo khi không quay</string>
+    <string name="island_mode_pull">Tự ẩn</string>
     <string name="island_mode_always">Luôn hiện</string>
 
-    <string name="recordings_search">Tìm bản ghi</string>
+    <string name="recordings_search">Tìm bản ghi...</string>
+    <string name="recordings_info_title">Giới thiệu bản ghi</string>
+    <string name="recording_more_actions">Tùy chọn khác</string>
+    <string name="filter_all_count">Tất cả (%1$d)</string>
+    <string name="filter_today">Hôm nay</string>
+    <string name="filter_landscape">Ngang</string>
+    <string name="filter_portrait">Dọc</string>
+    <string name="filter_short">Clip ngắn</string>
+    <string name="sort_short_newest">Mới nhất</string>
+    <string name="sort_short_oldest">Cũ nhất</string>
+    <string name="sort_short_largest">Lớn nhất</string>
+    <string name="sort_short_smallest">Nhỏ nhất</string>
+    <string name="sort_short_longest">Dài nhất</string>
+    <string name="sort_short_shortest">Ngắn nhất</string>
     <string name="recordings_no_match">Không tìm thấy bản ghi phù hợp.</string>
     <string name="sort_title">Sắp xếp bản ghi</string>
     <string name="sort_newest">Mới nhất trước</string>
@@ -414,12 +465,12 @@
     <string name="aspect_original">Gốc · không viền đen</string>
     <string name="aspect_16_9">Buộc 16:9 · viền đen</string>
     <string name="value_native_16_9">Gốc 16:9 · %1$s</string>
-    <string name="row_sample_rate">Tần số lấy mẫu âm thanh</string>
+    <string name="row_sample_rate">Tần số lấy mẫu</string>
     <string name="hint_sample_rate">48 kHz là lựa chọn phổ biến cho video. Chọn 44.1 kHz nếu thiết bị hoặc nguồn âm thanh của bạn cần.</string>
     <string name="title_sample_rate">Tần số lấy mẫu âm thanh</string>
     <string name="value_sample_rate_48000">48 kHz</string>
     <string name="value_sample_rate_44100">44.1 kHz</string>
-    <string name="row_countdown">Đếm ngược trước khi quay</string>
+    <string name="row_countdown">Đếm ngược</string>
     <string name="hint_countdown">Khi bật, đồng hồ 3-2-1 hiện trên màn hình trước khi bắt đầu quay để bạn kịp chuẩn bị.</string>
     <string name="title_countdown">Đếm ngược trước khi quay</string>
     <string name="value_countdown_off">Tắt</string>
@@ -427,7 +478,7 @@
     <string name="countdown_title">Bắt đầu quay sau</string>
     <string name="countdown_toast">Bắt đầu quay sau %1$d…</string>
     <!-- Cỡ giao diện và các hàng quyền -->
-    <string name="section_permissions">Quyền</string>
+    <string name="section_permissions">Quyền ứng dụng</string>
     <string name="row_ui_scale">Cỡ giao diện</string>
     <string name="title_ui_scale">Cỡ giao diện</string>
     <string name="value_ui_scale">%1$d%%</string>
@@ -436,7 +487,7 @@
     <string name="row_notification_permission">Quyền thông báo</string>
     <string name="row_overlay_permission">Hiển thị trên ứng dụng khác</string>
     <string name="permission_granted">Đã cấp ✓</string>
-    <string name="permission_badge_all">Đã cấp</string>
+    <string name="permission_badge_all">Đủ quyền</string>
     <string name="permission_badge_count">%1$d/%2$d</string>
     <string name="permission_not_granted">Chưa cấp</string>
     <string name="status_permission_already">Quyền này đã được cấp</string>

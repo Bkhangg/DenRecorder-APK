@@ -134,6 +134,9 @@ public class MainActivity extends Activity {
     private int insetBottom;
     private TextView screenTitle;
     private ImageView backButton;
+    /** The Bản ghi title + subtitle and its Chọn/info actions, shown in the top bar. */
+    private LinearLayout recordingsTitleBox;
+    private LinearLayout recordingsHeaderActions;
     private ScrollView homeScroll;
     private ScrollView settingsScroll;
     private ScrollView recordingsScroll;
@@ -143,8 +146,18 @@ public class MainActivity extends Activity {
     private final List<TextView> settingsTabs = new ArrayList<>();
     private final List<View> settingsSections = new ArrayList<>();
     private HorizontalScrollView settingsTabScroll;
-    /** Two even rows of three tabs, so every label stays in view. */
-    private LinearLayout settingsTabHost;
+    /** One scrollable row of pill tabs, like the settings mock-up. */
+    private LinearLayout settingsTabRow;
+    /** The group container of the tab being built, for its heading + card. */
+    private LinearLayout settingsGroupHost;
+    private ValueAnimator permissionsAnim;
+    /** Wrapper of the current group (heading + card), where hints go below. */
+    private LinearLayout settingsGroupWrap;
+    /** Which tab the rows being built belong to, for settings search. */
+    private int settingsCurrentTab;
+    /** Every setting row, so search can jump to it. */
+    private final List<SettingsEntry> settingsEntries = new ArrayList<>();
+    private LinearLayout settingsHeaderActions;
     private LinearLayout recordingsPageList;
     /** Floating hint shown while holding the Record nav item and sliding right. */
     private FrameLayout quickStartOverlay;
@@ -199,6 +212,8 @@ public class MainActivity extends Activity {
     /** Set when the area frame was asked for but the overlay permission is missing. */
     private boolean pendingRegionPick;
     private TextView bitrateValueView;
+    /** Small "~225 MB/min" line under the bitrate value. */
+    private TextView bitrateSubView;
     private TextView fpsValueView;
     private TextView codecValueView;
     private TextView audioValueView;
@@ -222,15 +237,30 @@ public class MainActivity extends Activity {
     private ShadcnSwitch performanceSwitch;
     private View recordingDot;
     private ValueAnimator dotAnimator;
+    /** Record page header actions: the status pill and info button. */
+    private LinearLayout homeHeaderActions;
+    /** Record page summary card and quick controls. */
+    private TextView homeConfigTitle;
+    private TextView homeConfigSub;
+    private TextView homeStorageText;
+    private final List<TextView> homePresetChips = new ArrayList<>();
+    private TextView homeAudioValue;
+    private TextView homeSpeedValue;
+    private TextView homeOrientationValue;
+    private TextView homeCountdownValue;
 
     private LinearLayout recordingsList;
+    /** Subtitle under "Bản ghi" in the top bar: count • total size. */
     private TextView recordingsSummary;
-    private TextView recordingsHint;
-    /** Search text and order of the recordings list. */
+    private String recordingsSummaryText = " ";
+    private LinearLayout recordingsSelectionRow;
+    /** Search text, filter chip and order of the recordings list. */
     private String recSearch = "";
     private int recSort;
+    private int recFilter;
     private EditText recordingsSearchField;
     private TextView recSortChip;
+    private final List<TextView> recFilterChips = new ArrayList<>();
     private boolean recordingsSelectMode;
     /** What the rows on screen were built from, to skip needless rebuilds. */
     private String recordingsSignature = "";
@@ -249,6 +279,8 @@ public class MainActivity extends Activity {
     private final java.util.LinkedHashSet<String> selectedRecordings =
             new java.util.LinkedHashSet<>();
     private TextView selectButton;
+    /** "Select all" / "Clear" beside it while choosing videos to delete. */
+    private TextView selectAllButton;
     private TextView deleteSelectedButton;
 
     private LinearLayout navRecord;
@@ -364,7 +396,7 @@ public class MainActivity extends Activity {
             GREEN = Color.parseColor("#16A34A");
             NAV = Color.parseColor("#FFFFFF");
             NAV_ACTIVE = Color.parseColor("#F4F4F5");
-            NAV_SELECTED = Color.parseColor("#E4E4E7");
+            NAV_SELECTED = Color.parseColor("#F4F4F5");
         } else {
             BG = Color.parseColor("#09090B");
             CARD = Color.parseColor("#111113");
@@ -380,6 +412,33 @@ public class MainActivity extends Activity {
             NAV_ACTIVE = Color.parseColor("#27272A");
             NAV_SELECTED = Color.parseColor("#3F3F46");
         }
+    }
+
+    /** Cards sit on a barely tinted surface in the light recordings page. */
+    private int recordingsBackground() {
+        return lightTheme ? Color.parseColor("#FAFAFA") : BG;
+    }
+
+    private GradientDrawable dotDrawable(int color) {
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(color);
+        return dot;
+    }
+
+    /** Green dot for the idle status pill. */
+    private int statusReadyColor() {
+        return lightTheme ? Color.parseColor("#22C55E") : GREEN;
+    }
+
+    private static final int STATUS_BUSY_COLOR = 0xFFF59E0B;
+
+    /** Avoids a new drawable when the dot already has this colour. */
+    private int statusDotColor = 0;
+    private void setStatusDotColor(int color) {
+        if (recordingDot == null || statusDotColor == color) return;
+        statusDotColor = color;
+        recordingDot.setBackground(dotDrawable(color));
     }
 
     private boolean systemIsLight() {
@@ -453,7 +512,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(LocaleHelper.PREFS, MODE_PRIVATE);
-        uiScalePercent = Math.max(70, Math.min(130, prefs.getInt("uiScalePercent", 100)));
+        int savedScale = prefs.getInt("uiScalePercent", 100);
+        uiScalePercent = Math.max(70, Math.min(120, savedScale));
+        if (savedScale != uiScalePercent) {
+            prefs.edit().putInt("uiScalePercent", uiScalePercent).apply();
+        }
         uiScale = uiScalePercent / 100f;
         ShizukuBridge.addPermissionListener(shizukuPermissionListener);
         try {
@@ -707,11 +770,119 @@ public class MainActivity extends Activity {
         topBar.addView(backButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
         backButton.setVisibility(View.GONE);
 
-        screenTitle = label(getString(R.string.app_name), 21, TEXT, true);
+        screenTitle = label(getString(R.string.app_name), 24, TEXT, true);
         LinearLayout.LayoutParams titleParams =
                 new LinearLayout.LayoutParams(0, WRAP, 1f);
         titleParams.setMargins(dp(8), 0, 0, 0);
         topBar.addView(screenTitle, titleParams);
+
+        // The Bản ghi tab has its own two-line header (title + summary) and
+        // Chọn/info actions, while keeping the same fixed top-bar height as
+        // the other two screens so switching pages never makes them jump.
+        recordingsTitleBox = new LinearLayout(this);
+        recordingsTitleBox.setOrientation(LinearLayout.VERTICAL);
+        recordingsTitleBox.setGravity(Gravity.CENTER_VERTICAL);
+        recordingsTitleBox.setVisibility(View.GONE);
+        TextView recordingsHeaderTitle = label(getString(R.string.nav_recordings), 21, TEXT, true);
+        recordingsHeaderTitle.setIncludeFontPadding(false);
+        recordingsTitleBox.addView(recordingsHeaderTitle, new LinearLayout.LayoutParams(WRAP, WRAP));
+        recordingsSummary = label(recordingsSummaryText, 11, FAINT, false);
+        recordingsSummary.setIncludeFontPadding(false);
+        recordingsTitleBox.addView(recordingsSummary, lp(WRAP, WRAP, 0, 1, 0, 0));
+        LinearLayout.LayoutParams recordingsTitleParams =
+                new LinearLayout.LayoutParams(0, WRAP, 1f);
+        recordingsTitleParams.setMargins(dp(8), 0, 0, 0);
+        topBar.addView(recordingsTitleBox, recordingsTitleParams);
+
+        recordingsHeaderActions = new LinearLayout(this);
+        recordingsHeaderActions.setOrientation(LinearLayout.HORIZONTAL);
+        recordingsHeaderActions.setGravity(Gravity.CENTER_VERTICAL);
+        recordingsHeaderActions.setVisibility(View.GONE);
+        selectButton = label(getString(R.string.select_recordings), 13, TEXT, true);
+        selectButton.setPadding(dp(8), dp(10), dp(8), dp(10));
+        selectButton.setClickable(true);
+        selectButton.setFocusable(true);
+        selectButton.setOnClickListener(v -> setSelectMode(!recordingsSelectMode));
+        recordingsHeaderActions.addView(selectButton, new LinearLayout.LayoutParams(WRAP, WRAP));
+        // Beside Chọn: select every video on screen in one tap (and clear them
+        // again), shown only while choosing videos to delete.
+        selectAllButton = label(getString(R.string.select_all), 13, TEXT, true);
+        selectAllButton.setPadding(dp(8), dp(10), dp(8), dp(10));
+        selectAllButton.setClickable(true);
+        selectAllButton.setFocusable(true);
+        selectAllButton.setVisibility(View.GONE);
+        selectAllButton.setOnClickListener(v -> toggleSelectAll());
+        recordingsHeaderActions.addView(selectAllButton,
+                new LinearLayout.LayoutParams(WRAP, WRAP));
+        ImageView recordingsInfoButton = iconButton(R.drawable.ic_info_outline, MUTED);
+        recordingsInfoButton.setContentDescription(getString(R.string.recordings_info_title));
+        recordingsInfoButton.setOnClickListener(v -> showRecordingsInfo());
+        recordingsHeaderActions.addView(recordingsInfoButton,
+                new LinearLayout.LayoutParams(dp(36), dp(36)));
+        topBar.addView(recordingsHeaderActions, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        // Record page header: a compact status pill (green dot + short state)
+        // and the info button that explains the screen.
+        homeHeaderActions = new LinearLayout(this);
+        homeHeaderActions.setOrientation(LinearLayout.HORIZONTAL);
+        homeHeaderActions.setGravity(Gravity.CENTER_VERTICAL);
+        homeHeaderActions.setVisibility(View.VISIBLE);
+
+        LinearLayout statusPill = new LinearLayout(this);
+        statusPill.setOrientation(LinearLayout.HORIZONTAL);
+        statusPill.setGravity(Gravity.CENTER_VERTICAL);
+        statusPill.setBackground(round(NAV_ACTIVE, 18, 0));
+        statusPill.setPadding(dp(10), dp(6), dp(11), dp(6));
+        homeHeaderActions.addView(statusPill, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        recordingDot = new View(this);
+        recordingDot.setBackground(dotDrawable(statusReadyColor()));
+        statusPill.addView(recordingDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+
+        statusView = label(getString(R.string.home_status_ready), 12, TEXT, false);
+        statusView.setSingleLine(true);
+        statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statusView.setMaxWidth(dp(132));
+        LinearLayout.LayoutParams statusTextParams =
+                new LinearLayout.LayoutParams(WRAP, WRAP);
+        statusTextParams.setMargins(dp(6), 0, 0, 0);
+        statusPill.addView(statusView, statusTextParams);
+
+        ImageView homeInfoButton = iconButton(R.drawable.ic_info_outline, MUTED);
+        homeInfoButton.setContentDescription(getString(R.string.home_info_title));
+        homeInfoButton.setOnClickListener(v -> showCard(
+                getString(R.string.home_info_title),
+                getString(R.string.hint_home),
+                getString(R.string.action_ok), null, null, null));
+        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+        infoParams.setMargins(dp(6), 0, 0, 0);
+        homeHeaderActions.addView(homeInfoButton, infoParams);
+        topBar.addView(homeHeaderActions, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        // Settings header: search jumps to any setting by name, the info
+        // button says how the screen works.
+        settingsHeaderActions = new LinearLayout(this);
+        settingsHeaderActions.setOrientation(LinearLayout.HORIZONTAL);
+        settingsHeaderActions.setGravity(Gravity.CENTER_VERTICAL);
+        settingsHeaderActions.setVisibility(View.GONE);
+
+        ImageView settingsSearchButton = iconButton(R.drawable.ic_search, MUTED);
+        settingsSearchButton.setContentDescription(getString(R.string.settings_search));
+        settingsSearchButton.setOnClickListener(v -> showSettingsSearch());
+        settingsHeaderActions.addView(settingsSearchButton,
+                new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        ImageView settingsInfoButton = iconButton(R.drawable.ic_info_outline, MUTED);
+        settingsInfoButton.setContentDescription(getString(R.string.settings_info_title));
+        settingsInfoButton.setOnClickListener(v -> showCard(
+                getString(R.string.settings_info_title),
+                getString(R.string.settings_info_body),
+                getString(R.string.action_ok), null, null, null));
+        LinearLayout.LayoutParams settingsInfoParams =
+                new LinearLayout.LayoutParams(dp(36), dp(36));
+        settingsInfoParams.setMargins(dp(4), 0, 0, 0);
+        settingsHeaderActions.addView(settingsInfoButton, settingsInfoParams);
+        topBar.addView(settingsHeaderActions, new LinearLayout.LayoutParams(WRAP, WRAP));
 
         // Screens live in a pager that follows horizontal swipes.
         contentArea = new PagerArea(this);
@@ -725,20 +896,20 @@ public class MainActivity extends Activity {
         homeScroll = new ScrollView(this);
         homeScroll.setFillViewport(true);
         homeScroll.setClipToPadding(false);
-        homeScroll.setBackgroundColor(BG);
+        homeScroll.setBackgroundColor(recordingsBackground());
         contentArea.addView(homeScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         settingsScroll = new ScrollView(this);
         settingsScroll.setFillViewport(true);
         settingsScroll.setClipToPadding(false);
-        settingsScroll.setBackgroundColor(BG);
+        settingsScroll.setBackgroundColor(recordingsBackground());
         contentArea.addView(settingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         settingsScroll.setVisibility(View.GONE);
 
         recordingsScroll = new ScrollView(this);
         recordingsScroll.setFillViewport(true);
         recordingsScroll.setClipToPadding(false);
-        recordingsScroll.setBackgroundColor(BG);
+        recordingsScroll.setBackgroundColor(recordingsBackground());
         contentArea.addView(recordingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         recordingsScroll.setVisibility(View.GONE);
 
@@ -812,7 +983,7 @@ public class MainActivity extends Activity {
         navRecord.setOnClickListener(v -> showScreen(0));
         nav.addView(navRecord, new LinearLayout.LayoutParams(0, dp(56), 1f));
 
-        navRecordings = navItem(R.drawable.ic_video, getString(R.string.nav_recordings));
+        navRecordings = navItem(R.drawable.ic_video_folder, getString(R.string.nav_recordings));
         navRecordingsIcon = (ImageView) navRecordings.getChildAt(0);
         navRecordingsLabel = (TextView) navRecordings.getChildAt(1);
         navRecordings.setOnClickListener(v -> showScreen(2));
@@ -1017,67 +1188,125 @@ public class MainActivity extends Activity {
         LinearLayout list = addScrollList(homeScroll, 0);
         homeList = list;
 
-        LinearLayout hero = card();
-        heroCard = hero;
-        hero.setPadding(dp(20), dp(20), dp(20), dp(20));
-        list.addView(hero, lp(MATCH, WRAP, 0, 8, 0, 0));
+        // Current setup card: eyebrow + "Đổi", the resolution/fps in large
+        // type, codec/bitrate below, then free space and how long it records.
+        LinearLayout configCard = new LinearLayout(this);
+        configCard.setOrientation(LinearLayout.VERTICAL);
+        configCard.setBackground(round(CARD, 16, BORDER));
+        configCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+        configCard.setElevation(0);
+        list.addView(configCard, lp(MATCH, WRAP, 0, 8, 0, 0));
 
-        LinearLayout titleRow = new LinearLayout(this);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        heroTitleRow = titleRow;
-        hero.addView(titleRow, lp(MATCH, WRAP, 0, 0, 0, 0));
+        LinearLayout eyebrowRow = new LinearLayout(this);
+        eyebrowRow.setOrientation(LinearLayout.HORIZONTAL);
+        eyebrowRow.setGravity(Gravity.CENTER_VERTICAL);
+        configCard.addView(eyebrowRow, lp(MATCH, WRAP, 0, 0, 0, 0));
 
-        recordingDot = new View(this);
-        recordingDot.setBackground(round(RED, 6, 0));
-        recordingDot.setVisibility(View.GONE);
-        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(10), dp(10));
-        dotParams.setMargins(0, dp(2), dp(12), 0);
-        titleRow.addView(recordingDot, dotParams);
+        TextView eyebrow = label(getString(R.string.home_config_eyebrow), 11, FAINT, false);
+        eyebrow.setLetterSpacing(0.06f);
+        eyebrow.setSingleLine(true);
+        eyebrowRow.addView(eyebrow, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
-        heroTitle = label(getString(R.string.hero_ready_title), 24, TEXT, true);
-        titleRow.addView(heroTitle, new LinearLayout.LayoutParams(WRAP, WRAP));
+        LinearLayout change = new LinearLayout(this);
+        change.setOrientation(LinearLayout.HORIZONTAL);
+        change.setGravity(Gravity.CENTER_VERTICAL);
+        change.setClickable(true);
+        change.setFocusable(true);
+        change.setPadding(dp(4), dp(2), 0, dp(2));
+        change.setOnClickListener(v -> openQualitySettings());
+        pressEffect(change);
+        change.addView(label(getString(R.string.home_change), 13, TEXT, true),
+                new LinearLayout.LayoutParams(WRAP, WRAP));
+        ImageView changeArrow = new ImageView(this);
+        changeArrow.setImageResource(R.drawable.ic_chevron);
+        changeArrow.setColorFilter(MUTED);
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(14), dp(14));
+        arrowParams.setMargins(dp(2), 0, 0, 0);
+        change.addView(changeArrow, arrowParams);
+        eyebrowRow.addView(change, new LinearLayout.LayoutParams(WRAP, WRAP));
 
-        heroBody = label("", 13, MUTED, false);
-        heroBody.setLineSpacing(dp(3), 1f);
-        hero.addView(heroBody, lp(MATCH, WRAP, 0, 8, 0, 0));
+        homeConfigTitle = label("", 24, TEXT, true);
+        homeConfigTitle.setSingleLine(true);
+        homeConfigTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        configCard.addView(homeConfigTitle, lp(MATCH, WRAP, 0, 12, 0, 0));
 
-        statusView = label(getString(R.string.status_ready, saveFolder()), 13, MUTED, false);
-        statusView.setLineSpacing(dp(2), 1f);
-        hero.addView(statusView, lp(MATCH, WRAP, 0, 14, 0, 0));
+        homeConfigSub = label("", 14, MUTED, false);
+        homeConfigSub.setSingleLine(true);
+        configCard.addView(homeConfigSub, lp(MATCH, WRAP, 0, 6, 0, 0));
 
-        // A newer release is offered here, where the app opens: one tap and
-        // the update is on its way.
-        updateBanner = new LinearLayout(this);
-        updateBanner.setOrientation(LinearLayout.HORIZONTAL);
-        updateBanner.setGravity(Gravity.CENTER_VERTICAL);
-        updateBanner.setBackground(round(CARD, 12, BORDER));
-        updateBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
-        updateBanner.setClickable(true);
-        updateBanner.setFocusable(true);
-        updateBanner.setVisibility(View.GONE);
-        updateBanner.setElevation(dp(2));
+        View hairline = new View(this);
+        hairline.setBackgroundColor(BORDER);
+        configCard.addView(hairline, lp(MATCH, 1, 0, 14, 0, 0));
 
-        ImageView updateIcon = new ImageView(this);
-        updateIcon.setImageResource(R.drawable.ic_update);
-        updateIcon.setColorFilter(MUTED);
-        updateBanner.addView(updateIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        LinearLayout storageRow = new LinearLayout(this);
+        storageRow.setOrientation(LinearLayout.HORIZONTAL);
+        storageRow.setGravity(Gravity.CENTER_VERTICAL);
+        configCard.addView(storageRow, lp(MATCH, WRAP, 0, 12, 0, 0));
 
-        updateBannerText = label("", 13, TEXT, false);
-        updateBannerText.setMaxLines(1);
-        updateBannerText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams bannerTextParams =
-                new LinearLayout.LayoutParams(0, WRAP, 1f);
-        bannerTextParams.setMargins(dp(10), 0, dp(8), 0);
-        updateBanner.addView(updateBannerText, bannerTextParams);
+        ImageView storageIcon = new ImageView(this);
+        storageIcon.setImageResource(R.drawable.ic_storage);
+        storageIcon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams storageIconParams =
+                new LinearLayout.LayoutParams(dp(18), dp(18));
+        storageIconParams.setMargins(0, 0, dp(8), 0);
+        storageRow.addView(storageIcon, storageIconParams);
 
-        ImageView bannerChevron = new ImageView(this);
-        bannerChevron.setImageResource(R.drawable.ic_chevron);
-        bannerChevron.setColorFilter(FAINT);
-        updateBanner.addView(bannerChevron, new LinearLayout.LayoutParams(dp(16), dp(16)));
-        updateBanner.setOnClickListener(v -> showUpdateCard());
-        pressEffect(updateBanner);
-        list.addView(updateBanner, lp(MATCH, WRAP, 0, 10, 0, 0));
+        homeStorageText = label("", 13, MUTED, false);
+        homeStorageText.setSingleLine(true);
+        homeStorageText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        storageRow.addView(homeStorageText, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        // Three one-tap presets for common recording situations.
+        LinearLayout presets = new LinearLayout(this);
+        presets.setOrientation(LinearLayout.HORIZONTAL);
+        presets.setGravity(Gravity.CENTER_VERTICAL);
+        list.addView(presets, lp(MATCH, WRAP, 0, 14, 0, 0));
+
+        int[] presetLabels = {
+                R.string.preset_light, R.string.preset_balanced, R.string.preset_game
+        };
+        homePresetChips.clear();
+        for (int i = 0; i < presetLabels.length; i++) {
+            final int which = i;
+            TextView chip = label(getString(presetLabels[i]), 13, TEXT, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(17), 0, dp(17), 0);
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(v -> applyPreset(which));
+            LinearLayout.LayoutParams chipParams =
+                    new LinearLayout.LayoutParams(WRAP, dp(38));
+            if (i < presetLabels.length - 1) chipParams.setMargins(0, 0, dp(8), 0);
+            presets.addView(chip, chipParams);
+            homePresetChips.add(chip);
+        }
+
+        // Open space pushes the quick controls and record button towards the
+        // bottom, like a one-handed camera screen.
+        View spacer = new View(this);
+        list.addView(spacer, new LinearLayout.LayoutParams(MATCH,
+                dp(isLandscapeNow() ? 24 : 225)));
+
+        // Quick controls: audio, speed, orientation, countdown.
+        LinearLayout quickGrid = new LinearLayout(this);
+        quickGrid.setOrientation(LinearLayout.VERTICAL);
+        list.addView(quickGrid, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        LinearLayout quickRow1 = new LinearLayout(this);
+        quickRow1.setOrientation(LinearLayout.HORIZONTAL);
+        quickGrid.addView(quickRow1, lp(MATCH, WRAP, 0, 0, 0, 0));
+        homeAudioValue = addQuickCard(quickRow1, R.drawable.ic_speaker,
+                R.string.home_audio, this::chooseAudioSource, true);
+        homeSpeedValue = addQuickCard(quickRow1, R.drawable.ic_bolt,
+                R.string.home_speed, this::chooseFps, false);
+
+        LinearLayout quickRow2 = new LinearLayout(this);
+        quickRow2.setOrientation(LinearLayout.HORIZONTAL);
+        quickGrid.addView(quickRow2, lp(MATCH, WRAP, 0, 10, 0, 0));
+        homeOrientationValue = addQuickCard(quickRow2, R.drawable.ic_rotate_device,
+                R.string.home_orientation, this::chooseOrientation, true);
+        homeCountdownValue = addQuickCard(quickRow2, R.drawable.ic_timer,
+                R.string.home_countdown, this::chooseCountdown, false);
 
         // Icon and label sit together in the middle: a Button would push the
         // icon to its edge, far from the text.
@@ -1089,7 +1318,7 @@ public class MainActivity extends Activity {
         mainButton.setElevation(dp(3));
 
         mainIcon = new ImageView(this);
-        mainButton.addView(mainIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        mainButton.addView(mainIcon, new LinearLayout.LayoutParams(dp(22), dp(22)));
 
         mainLabel = label("", 16, PRIMARY_FG, true);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(WRAP, WRAP);
@@ -1131,31 +1360,226 @@ public class MainActivity extends Activity {
         mainButtonHost.addView(recordSheen,
                 new FrameLayout.LayoutParams(dp(90), MATCH, Gravity.CENTER_VERTICAL));
 
-        list.addView(mainButtonHost, lp(MATCH, dp(54), 0, 16, 0, 0));
+        list.addView(mainButtonHost, lp(MATCH, dp(56), 0, 16, 0, 0));
 
-        TextView hint = label(getString(R.string.hint_home), 12, FAINT, false);
-        hint.setLineSpacing(dp(3), 1f);
-        list.addView(hint, lp(MATCH, WRAP, 0, 18, 0, 0));
+        // A newer release is offered here, where the app opens: one tap and
+        // the update is on its way.
+        updateBanner = new LinearLayout(this);
+        updateBanner.setOrientation(LinearLayout.HORIZONTAL);
+        updateBanner.setGravity(Gravity.CENTER_VERTICAL);
+        updateBanner.setBackground(round(CARD, 12, BORDER));
+        updateBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        updateBanner.setClickable(true);
+        updateBanner.setFocusable(true);
+        updateBanner.setVisibility(View.GONE);
+        updateBanner.setElevation(0);
 
+        ImageView updateIcon = new ImageView(this);
+        updateIcon.setImageResource(R.drawable.ic_update);
+        updateIcon.setColorFilter(MUTED);
+        updateBanner.addView(updateIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        updateBannerText = label("", 13, TEXT, false);
+        updateBannerText.setMaxLines(1);
+        updateBannerText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams bannerTextParams =
+                new LinearLayout.LayoutParams(0, WRAP, 1f);
+        bannerTextParams.setMargins(dp(10), 0, dp(8), 0);
+        updateBanner.addView(updateBannerText, bannerTextParams);
+
+        ImageView bannerChevron = new ImageView(this);
+        bannerChevron.setImageResource(R.drawable.ic_chevron);
+        bannerChevron.setColorFilter(FAINT);
+        updateBanner.addView(bannerChevron, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        updateBanner.setOnClickListener(v -> showUpdateCard());
+        pressEffect(updateBanner);
+        list.addView(updateBanner, lp(MATCH, WRAP, 0, 10, 0, 0));
+
+        updateHomeUi();
         // The home screen is on show at start: let its parts rise in.
         revealChildren(list, 55);
+    }
+
+    /** One white quick-control card with an icon, small label and bold value. */
+    private TextView addQuickCard(LinearLayout row, int iconRes, int titleRes,
+                                  Runnable onClick, boolean left) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(round(CARD, 16, BORDER));
+        card.setPadding(dp(13), dp(13), dp(10), dp(13));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setElevation(0);
+        card.setOnClickListener(v -> onClick.run());
+        pressEffect(card);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(22), dp(22));
+        iconParams.setMargins(0, 0, dp(10), 0);
+        card.addView(icon, iconParams);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        card.addView(texts, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        TextView title = label(getString(titleRes), 11, FAINT, false);
+        title.setSingleLine(true);
+        texts.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
+        TextView value = label("", 15, TEXT, true);
+        value.setSingleLine(true);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(value, lp(MATCH, WRAP, 0, 3, 0, 0));
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(78), 1f);
+        if (left) params.setMargins(0, 0, dp(5), 0);
+        else params.setMargins(dp(5), 0, 0, 0);
+        row.addView(card, params);
+        return value;
+    }
+
+    /** Opens Settings on its capture/quality tab. */
+    private void openQualitySettings() {
+        showScreen(1);
+        if (settingsList != null) selectSettingsTab(1);
+    }
+
+    /** Applies one of the three one-tap recording presets. */
+    private void applyPreset(int which) {
+        if (blockWhileRecording()) return;
+        android.content.SharedPreferences.Editor edit = prefs.edit();
+        edit.putBoolean("regionOn", false).putString("aspectRatio", "original");
+        if (which == 0) {
+            perfMode = false;
+            resWidth = 720;
+            videoFps = 30;
+            bitrateMbps = 15;
+            codec = "avc";
+        } else if (which == 2) {
+            perfMode = false;
+            resWidth = 0;
+            videoFps = 120;
+            bitrateMbps = 50;
+            codec = "avc";
+        } else {
+            perfMode = true;
+            resWidth = 0;
+            videoFps = 60;
+            bitrateMbps = 32;
+            codec = "avc";
+        }
+        edit.putBoolean("perfMode", perfMode)
+                .putInt("resWidth", resWidth)
+                .putInt("fps", videoFps)
+                .putInt("bitrateMbps", bitrateMbps)
+                .putString("codec", codec)
+                .apply();
+        updateQualityValues();
+    }
+
+    private int activePreset() {
+        if (perfMode) return 1;
+        if (videoFps >= 120 && resWidth == 0 && !prefs.getBoolean("regionOn", false)) return 2;
+        if (videoFps <= 30 && resWidth > 0 && resWidth <= 720) return 0;
+        return -1;
+    }
+
+    /** Refreshes every part of the Record page from the current preferences. */
+    private void updateHomeUi() {
+        if (homeConfigTitle != null) {
+            String size = !force16x9() && !perfMode && prefs.getBoolean("regionOn", false)
+                    ? regionSize()[0] + " × " + regionSize()[1]
+                    : dims(perfMode ? 0 : resWidth);
+            homeConfigTitle.setText(size + " · " + effectiveFps() + " fps");
+        }
+        if (homeConfigSub != null) {
+            int effectiveBitrate = perfMode
+                    ? Math.min(bitrateMbps, ScreenRecorder.GAMING_MAX_BITRATE_MBPS)
+                    : bitrateMbps;
+            homeConfigSub.setText((hevc() ? "H.265" : "H.264") + " · "
+                    + getString(R.string.value_mbps, effectiveBitrate));
+        }
+        updateHomeStorage();
+        if (homeAudioValue != null) {
+            int res;
+            if (audioSource == ScreenRecorder.AUDIO_MIC) res = R.string.home_audio_mic;
+            else if (audioSource == ScreenRecorder.AUDIO_INTERNAL) res = R.string.home_audio_internal;
+            else if (audioSource == ScreenRecorder.AUDIO_INTERNAL_MIC) res = R.string.home_audio_internal_mic;
+            else res = R.string.home_audio_none;
+            homeAudioValue.setText(res);
+        }
+        if (homeSpeedValue != null) {
+            homeSpeedValue.setText(getString(R.string.value_fps, effectiveFps()));
+        }
+        if (homeOrientationValue != null) {
+            int res = "portrait".equals(orientation) ? R.string.orientation_portrait
+                    : "landscape".equals(orientation) ? R.string.orientation_landscape
+                    : R.string.orientation_auto;
+            homeOrientationValue.setText(res);
+        }
+        if (homeCountdownValue != null) {
+            homeCountdownValue.setText(countdownSec <= 0
+                    ? getString(R.string.value_countdown_off)
+                    : getString(R.string.value_countdown_sec, countdownSec));
+        }
+        int active = activePreset();
+        for (int i = 0; i < homePresetChips.size(); i++) {
+            TextView chip = homePresetChips.get(i);
+            boolean on = i == active;
+            chip.setTextColor(on ? PRIMARY_FG : TEXT);
+            chip.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chip.setBackground(on ? round(PRIMARY, 19, 0)
+                    : round(CARD, 19, BORDER));
+        }
+    }
+
+    private void updateHomeStorage() {
+        if (homeStorageText == null) return;
+        try {
+            android.os.StatFs stat = new android.os.StatFs(
+                    android.os.Environment.getExternalStorageDirectory().getAbsolutePath());
+            long free = stat.getAvailableBytes();
+            double gb = free / (1024.0 * 1024.0 * 1024.0);
+            int effectiveBitrate = perfMode
+                    ? Math.min(bitrateMbps, ScreenRecorder.GAMING_MAX_BITRATE_MBPS)
+                    : Math.max(1, bitrateMbps);
+            double bytesPerSecond = effectiveBitrate * 1_000_000.0 / 8.0;
+            long hours = Math.max(1, Math.round(free / bytesPerSecond / 3600.0));
+            String gbText = String.format(Locale.getDefault(), "%.1f", gb);
+            homeStorageText.setText(getString(R.string.home_storage_left, gbText, hours));
+        } catch (Exception e) {
+            homeStorageText.setText("");
+        }
     }
 
     private void buildSettings() {
         LinearLayout list = addScrollList(settingsScroll, 1);
         settingsList = list;
 
-        // One part of the settings at a time: these tabs pick it, so the list
-        // stays short and a value is found without scrolling far. Six tabs sit
-        // in two even rows of three so bigger labels all fit on screen.
-        LinearLayout tabHost = new LinearLayout(this);
-        tabHost.setOrientation(LinearLayout.VERTICAL);
-        list.addView(tabHost, lp(MATCH, WRAP, 0, 8, 0, 0));
-        settingsTabHost = tabHost;
-        settingsTabScroll = null;
+        // One part of the settings at a time: these pill tabs pick it, so the
+        // list stays short and a value is found without scrolling far. They
+        // sit in one row that scrolls sideways when the labels need the room.
+        settingsTabScroll = new HorizontalScrollView(this);
+        settingsTabScroll.setHorizontalScrollBarEnabled(false);
+        settingsTabScroll.setClipToPadding(false);
+        settingsTabScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        list.addView(settingsTabScroll, lp(MATCH, WRAP, 0, 8, 0, 0));
+
+        settingsTabRow = new LinearLayout(this);
+        settingsTabRow.setOrientation(LinearLayout.HORIZONTAL);
+        settingsTabRow.setGravity(Gravity.CENTER_VERTICAL);
+        settingsTabScroll.addView(settingsTabRow,
+                new FrameLayout.LayoutParams(WRAP, WRAP));
+
+        settingsTabs.clear();
+        settingsSections.clear();
+        settingsEntries.clear();
 
         // General comes first: the everyday parts, so they are one tap away.
-        LinearLayout generalCard = settingsSection(list, R.string.tab_general);
+        // Its rows are grouped like the mock-up: interface, storage, system.
+        LinearLayout generalCard = settingsSection(list, R.string.tab_general,
+                R.string.group_interface);
         languageValueView = addRow(generalCard, R.drawable.ic_language, R.string.row_language,
                 "", true, this::chooseLanguage);
         divider(generalCard);
@@ -1164,25 +1588,23 @@ public class MainActivity extends Activity {
         divider(generalCard);
         uiScaleValueView = addRow(generalCard, R.drawable.ic_rect, R.string.row_ui_scale,
                 "", true, this::chooseUiScale);
-        divider(generalCard);
         addHint(generalCard, R.string.hint_ui_scale);
-        divider(generalCard);
-        storageValueView = addRow(generalCard, R.drawable.ic_folder, R.string.row_storage,
-                saveFolder(), true, this::chooseSaveFolder);
-        divider(generalCard);
-        orientationValueView = addRow(generalCard, R.drawable.ic_screen, R.string.row_orientation,
-                "", true, this::chooseOrientation);
-        divider(generalCard);
-        addHint(generalCard, R.string.hint_orientation);
-        divider(generalCard);
-        screenOffValueView = addRow(generalCard, R.drawable.ic_screen, R.string.row_screen_off,
-                "", true, this::chooseScreenOff);
-        divider(generalCard);
-        addHint(generalCard, R.string.hint_screen_off);
 
-        // Permissions live in a separate card, folded away until tapped so
+        LinearLayout storageCard = settingsGroup(R.string.group_storage);
+        storageValueView = addRow(storageCard, R.drawable.ic_folder, R.string.row_storage,
+                saveFolder(), true, this::chooseSaveFolder);
+        divider(storageCard);
+        orientationValueView = addRow(storageCard, R.drawable.ic_rotate_device,
+                R.string.row_orientation, "", true, this::chooseOrientation);
+        addHint(storageCard, R.string.hint_orientation);
+        divider(storageCard);
+        screenOffValueView = addRow(storageCard, R.drawable.ic_power, R.string.row_screen_off,
+                "", true, this::chooseScreenOff);
+        addHint(storageCard, R.string.hint_screen_off);
+
+        // Permissions live in a card of their own, folded away until tapped so
         // the everyday settings stay short.
-        permissionsCard = card();
+        permissionsCard = settingsGroup(R.string.group_system);
         LinearLayout permissionHeader = new LinearLayout(this);
         permissionHeader.setOrientation(LinearLayout.HORIZONTAL);
         permissionHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -1230,53 +1652,53 @@ public class MainActivity extends Activity {
         divider(permissionsBody);
         overlayPermissionValueView = addPermissionRow(permissionsBody, R.drawable.ic_pen,
                 R.string.row_overlay_permission, this::requestOverlayPermissionFromRow);
-        list.addView(permissionsCard, lp(MATCH, WRAP, 0, 10, 0, 0));
 
-        // Capture: picture shape first, then sound-related timing, codec and
-        // the on/off game-priority switch last.
-        LinearLayout qualityCard = settingsSection(list, R.string.tab_capture);
-        resolutionValueView = addRow(qualityCard, R.drawable.ic_screen, R.string.row_resolution,
+        // Capture: frame shape first, then encoding/performance, then the
+        // countdown that runs right before recording starts.
+        LinearLayout qualityCard = settingsSection(list, R.string.tab_capture,
+                R.string.group_frame);
+        resolutionValueView = addRow(qualityCard, R.drawable.ic_frame, R.string.row_resolution,
                 "", true, this::chooseResolution);
         divider(qualityCard);
-        aspectRatioValueView = addRow(qualityCard, R.drawable.ic_rect, R.string.row_aspect_ratio,
+        aspectRatioValueView = addRow(qualityCard, R.drawable.ic_crop, R.string.row_aspect_ratio,
                 "", true, this::chooseAspectRatio);
-        divider(qualityCard);
         addHint(qualityCard, R.string.hint_aspect_ratio);
         divider(qualityCard);
-        regionValueView = addRow(qualityCard, R.drawable.ic_rect, R.string.row_region,
+        regionValueView = addRow(qualityCard, R.drawable.ic_focus, R.string.row_region,
                 "", true, this::chooseRegion);
-        divider(qualityCard);
-        fpsValueView = addRow(qualityCard, R.drawable.ic_record, R.string.row_fps,
-                "", true, this::chooseFps);
-        divider(qualityCard);
-        bitrateValueView = addRow(qualityCard, R.drawable.ic_video, R.string.row_quality,
-                "", true, this::chooseBitrate);
-        divider(qualityCard);
-        codecValueView = addRow(qualityCard, R.drawable.ic_chip, R.string.row_codec,
-                "", true, this::chooseCodec);
-        divider(qualityCard);
-        countdownValueView = addRow(qualityCard, R.drawable.ic_record,
-                R.string.row_countdown, "", true, this::chooseCountdown);
-        divider(qualityCard);
-        addHint(qualityCard, R.string.hint_countdown);
-        divider(qualityCard);
-        performanceSwitch = addSwitchRow(qualityCard, R.drawable.ic_chip,
-                R.string.row_performance, perfMode, this::onPerformanceSwitch);
-        divider(qualityCard);
-        addHint(qualityCard, R.string.hint_performance);
 
-        LinearLayout audioCard = settingsSection(list, R.string.tab_audio);
+        LinearLayout encodeCard = settingsGroup(R.string.group_encode);
+        fpsValueView = addRow(encodeCard, R.drawable.ic_speed, R.string.row_fps,
+                "", true, this::chooseFps);
+        divider(encodeCard);
+        bitrateValueView = addBitrateRow(encodeCard, R.drawable.ic_clapper,
+                R.string.row_quality, this::chooseBitrate);
+        divider(encodeCard);
+        codecValueView = addRow(encodeCard, R.drawable.ic_chip, R.string.row_codec,
+                "", true, this::chooseCodec);
+        divider(encodeCard);
+        performanceSwitch = addSwitchRow(encodeCard, R.drawable.ic_gamepad,
+                R.string.row_performance, perfMode, this::onPerformanceSwitch);
+        addHint(encodeCard, R.string.hint_performance);
+
+        LinearLayout beforeCard = settingsGroup(R.string.group_before);
+        countdownValueView = addRow(beforeCard, R.drawable.ic_timer,
+                R.string.row_countdown, "", true, this::chooseCountdown);
+        addHint(beforeCard, R.string.hint_countdown);
+
+        LinearLayout audioCard = settingsSection(list, R.string.tab_audio,
+                R.string.group_audio);
         audioValueView = addRow(audioCard, R.drawable.ic_mic, R.string.row_audio,
                 "", true, this::chooseAudioSource);
         divider(audioCard);
-        sampleRateValueView = addRow(audioCard, R.drawable.ic_mic, R.string.row_sample_rate,
+        sampleRateValueView = addRow(audioCard, R.drawable.ic_wave, R.string.row_sample_rate,
                 "", true, this::chooseSampleRate);
-        divider(audioCard);
         addHint(audioCard, R.string.hint_sample_rate);
 
         // Drawing has a tab of its own: everything that puts something on the
         // screen belongs together, apart from the recording settings.
-        LinearLayout drawCard = settingsSection(list, R.string.tab_draw);
+        LinearLayout drawCard = settingsSection(list, R.string.tab_draw,
+                R.string.group_drawing);
         drawSwitch = addSwitchRow(drawCard, R.drawable.ic_pen, R.string.row_draw,
                 drawOverlay, this::onDrawSwitch);
         divider(drawCard);
@@ -1284,43 +1706,41 @@ public class MainActivity extends Activity {
         drawNeedHint.setPadding(0, dp(10), 0, 0);
         drawNeedHint.setVisibility(View.GONE);
         drawCard.addView(drawNeedHint, lp(MATCH, WRAP, 0, 0, 0, 0));
-        drawNeedHint.setVisibility(View.GONE);
         divider(drawCard);
-        drawSizeValueView = addRow(drawCard, R.drawable.ic_rect, R.string.row_draw_size,
+        drawSizeValueView = addRow(drawCard, R.drawable.ic_focus, R.string.row_draw_size,
                 "", true, this::chooseDrawSize);
         divider(drawCard);
-        drawModeValueView = addRow(drawCard, R.drawable.ic_screen, R.string.row_draw_mode,
+        drawModeValueView = addRow(drawCard, R.drawable.ic_eye_off, R.string.row_draw_mode,
                 "", true, this::chooseDrawMode);
-        divider(drawCard);
         addHint(drawCard, R.string.hint_draw_mode);
 
         // Everything that goes through Shizuku lives in one tab as well.
-        LinearLayout shizukuCard = settingsSection(list, R.string.tab_shizuku);
-        shizukuValueView = addRow(shizukuCard, R.drawable.ic_chip, R.string.row_shizuku,
-                "", true, this::openShizukuStatus);
+        LinearLayout shizukuCard = settingsSection(list, R.string.tab_shizuku,
+                R.string.group_shizuku_service);
+        shizukuValueView = addStatusRow(shizukuCard, R.drawable.ic_terminal,
+                R.string.row_shizuku, this::openShizukuStatus);
         // Super Island is a Xiaomi feature, so the rows only exist there.
         if (Island.isXiaomi()) {
-            divider(shizukuCard);
-            islandSwitch = addSwitchRow(shizukuCard, R.drawable.ic_tile,
+            LinearLayout islandCard = settingsGroup(R.string.group_island);
+            islandSwitch = addSwitchRow(islandCard, R.drawable.ic_sparkle,
                     R.string.row_island, Island.enabled(this), this::onIslandSwitch);
-            divider(shizukuCard);
-            islandModeValueView = addRow(shizukuCard, R.drawable.ic_rect,
+            divider(islandCard);
+            islandModeValueView = addRow(islandCard, R.drawable.ic_eye,
                     R.string.row_island_mode, "", true, this::chooseIslandMode);
-            divider(shizukuCard);
-            addRow(shizukuCard, R.drawable.ic_play, R.string.row_island_test,
+            divider(islandCard);
+            addRow(islandCard, R.drawable.ic_play, R.string.row_island_test,
                     getString(R.string.row_island_test_value), true, this::onIslandTest);
-            divider(shizukuCard);
-            addHint(shizukuCard, R.string.hint_island_beta);
+            addHint(islandCard, R.string.hint_island_beta);
         }
 
-        LinearLayout aboutCard = settingsSection(list, R.string.tab_about);
+        LinearLayout aboutCard = settingsSection(list, R.string.tab_about,
+                R.string.section_about);
         addRow(aboutCard, R.drawable.ic_info, R.string.row_version, versionName(), false, null);
         divider(aboutCard);
         // Settings is built on first opening, possibly after the check has
         // finished: the row takes the state that is already known.
         updateValueView = addRow(aboutCard, R.drawable.ic_update, R.string.row_updates,
                 updateState == null ? "" : updateState, true, this::onUpdatesRow);
-        divider(aboutCard);
         addHint(aboutCard, R.string.hint_updates);
         divider(aboutCard);
         addRow(aboutCard, R.drawable.ic_link, R.string.row_github,
@@ -1333,40 +1753,88 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * One settings part: its tab in the row and the card it shows. Only the
-     * picked part is visible, so nothing has to be scrolled past.
+     * One settings part: its pill in the scrollable tab row, and the group
+     * container that holds its heading + card pairs. Only the picked part is
+     * visible, so nothing has to be scrolled past.
      */
-    private LinearLayout settingsSection(LinearLayout list, int titleRes) {
+    private LinearLayout settingsSection(LinearLayout list, int titleRes, int firstGroupRes) {
         final int index = settingsTabs.size();
-        if (index % 3 == 0) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(MATCH, WRAP);
-            if (index > 0) rowParams.topMargin = dp(6);
-            settingsTabHost.addView(row, rowParams);
-        }
-        LinearLayout tabRow = (LinearLayout) settingsTabHost.getChildAt(index / 3);
+        settingsCurrentTab = index;
 
-        TextView tab = label(getString(titleRes), 14, MUTED, true);
+        TextView tab = label(getString(titleRes), 12.5f, MUTED, true);
         tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(6), dp(10), dp(6), dp(10));
-        tab.setMinHeight(dp(42));
+        tab.setPadding(dp(11), 0, dp(11), 0);
+        tab.setMinHeight(dp(38));
         tab.setSingleLine(true);
         tab.setClickable(true);
         tab.setFocusable(true);
         tab.setSelected(false);
+        tab.setBackground(round(CARD, 19, BORDER));
         tab.setOnClickListener(v -> selectSettingsTab(index));
         pressEffect(tab);
+        // Shizuku wears a green dot, so the service is found at a glance.
+        if (titleRes == R.string.tab_shizuku) {
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(statusReadyColor());
+            dot.setBounds(0, 0, dp(8), dp(8));
+            tab.setCompoundDrawables(dot, null, null, null);
+            tab.setCompoundDrawablePadding(dp(6));
+        }
         settingsTabs.add(tab);
-        LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(0, WRAP, 1f);
-        int col = index % 3;
-        tabParams.setMargins(col == 0 ? 0 : dp(3), 0, col == 2 ? 0 : dp(3), 0);
-        tabRow.addView(tab, tabParams);
+        LinearLayout.LayoutParams tabParams =
+                new LinearLayout.LayoutParams(WRAP, dp(38));
+        if (index > 0) tabParams.setMargins(dp(6), 0, 0, 0);
+        settingsTabRow.addView(tab, tabParams);
 
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        list.addView(container, lp(MATCH, WRAP, 0, 4, 0, 0));
+        settingsSections.add(container);
+        settingsGroupHost = container;
+        return settingsGroup(firstGroupRes);
+    }
+
+    /**
+     * A group inside the current tab: an uppercase heading and its white card,
+     * the way the mock-up stacks GIAO DIỆN, LƯU TRỮ and HỆ THỐNG.
+     */
+    private LinearLayout settingsGroup(int titleRes) {
+        LinearLayout container = settingsGroupHost;
+        if (container == null) return card();
+        boolean first = container.getChildCount() == 0;
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        container.addView(wrapper, new LinearLayout.LayoutParams(MATCH, WRAP));
+        settingsGroupWrap = wrapper;
+
+        TextView heading = label(getString(titleRes), 11, FAINT, false);
+        heading.setLetterSpacing(0.08f);
+        heading.setSingleLine(true);
+        heading.setPadding(dp(4), dp(first ? 14 : 20), dp(4), dp(8));
+        wrapper.addView(heading, new LinearLayout.LayoutParams(MATCH, WRAP));
         LinearLayout section = card();
-        list.addView(section, lp(MATCH, WRAP, 0, 10, 0, 0));
-        settingsSections.add(section);
+        wrapper.addView(section, new LinearLayout.LayoutParams(MATCH, WRAP));
         return section;
+    }
+
+    /** Remembers a row so the settings search can jump straight to it. */
+    private void registerSettingsEntry(int nameRes, View row) {
+        if (settingsEntries == null || settingsGroupHost == null) return;
+        settingsEntries.add(new SettingsEntry(getString(nameRes), settingsCurrentTab, row));
+    }
+
+    /** A setting's name, tab and row, as the search dialog lists them. */
+    private static final class SettingsEntry {
+        final String title;
+        final int tab;
+        final View row;
+
+        SettingsEntry(String title, int tab, View row) {
+            this.title = title;
+            this.tab = tab;
+            this.row = row;
+        }
     }
 
     private void selectSettingsTab(int index) {
@@ -1395,9 +1863,10 @@ public class MainActivity extends Activity {
                 TextView tab = settingsTabs.get(i);
                 boolean changed = tab.isSelected() != on;
                 tab.setSelected(on);
-                tab.setBackground(on ? round(NAV_ACTIVE, 13, 0) : null);
-                tab.setTextColor(on ? TEXT : MUTED);
-                tab.setAlpha(on ? 1f : 0.82f);
+                tab.setBackground(on ? round(PRIMARY, 19, 0)
+                        : round(CARD, 19, BORDER));
+                tab.setTextColor(on ? PRIMARY_FG : MUTED);
+                tab.setAlpha(1f);
                 if (on && animate && changed) {
                     tab.animate().cancel();
                     tab.setScaleX(0.94f);
@@ -1413,38 +1882,262 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        if (permissionsCard != null) {
-            permissionsCard.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        // The picked pill is kept in view when it was off to the side. A tab
+        // near either end snaps the row all the way to that end of the bar so
+        // the first and last pills sit flush instead of leaving a cut-off gap.
+        if (index < settingsTabs.size() && settingsTabScroll != null) {
+            final TextView tab = settingsTabs.get(index);
+            final int picked = index;
+            final int count = settingsTabs.size();
+            settingsTabScroll.post(() -> {
+                if (settingsTabRow == null) return;
+                int viewport = settingsTabScroll.getWidth()
+                        - settingsTabScroll.getPaddingLeft()
+                        - settingsTabScroll.getPaddingRight();
+                int rowWidth = settingsTabRow.getWidth();
+                int max = Math.max(0, rowWidth - viewport);
+                int target;
+                if (picked == 0) {
+                    target = 0;
+                } else if (picked == count - 1) {
+                    target = max;
+                } else {
+                    int margin = dp(14);
+                    target = tab.getLeft() - margin;
+                    if (tab.getRight() + margin > target + viewport) {
+                        target = tab.getRight() + margin - viewport;
+                    }
+                    target = Math.max(0, Math.min(max, target));
+                }
+                settingsTabScroll.smoothScrollTo(target, 0);
+            });
         }
         if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
     }
 
-    /** Expands or folds the separate permissions card. */
+    /**
+     * Settings search: a field that filters every setting by name. Picking one
+     * opens its tab, scrolls its row into view and flashes it once.
+     */
+    private void showSettingsSearch() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        final EditText field = new EditText(this);
+        field.setHint(getString(R.string.settings_search_hint));
+        field.setSingleLine(true);
+        field.setTextColor(TEXT);
+        field.setHintTextColor(FAINT);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
+        field.setBackground(round(NAV_ACTIVE, 12, 0));
+        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        content.addView(field, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        final LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        content.addView(results, lp(MATCH, WRAP, 0, 8, 0, 0));
+
+        final Dialog[] dialogRef = new Dialog[1];
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            results.removeAllViews();
+            String query = field.getText().toString().trim().toLowerCase(Locale.getDefault());
+            int shown = 0;
+            for (SettingsEntry entry : settingsEntries) {
+                if (!query.isEmpty()
+                        && !entry.title.toLowerCase(Locale.getDefault()).contains(query)) {
+                    continue;
+                }
+                results.addView(settingsSearchRow(entry, dialogRef),
+                        new LinearLayout.LayoutParams(MATCH, WRAP));
+                View line = new View(this);
+                line.setBackgroundColor(BORDER);
+                results.addView(line, new LinearLayout.LayoutParams(MATCH, 1));
+                shown++;
+            }
+            if (shown == 0) {
+                TextView empty = label(getString(R.string.settings_search_empty),
+                        13, FAINT, false);
+                empty.setPadding(dp(4), dp(12), dp(4), dp(12));
+                results.addView(empty, new LinearLayout.LayoutParams(MATCH, WRAP));
+            }
+        };
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                render[0].run();
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        render[0].run();
+
+        Dialog dialog = showCustomCard(getString(R.string.settings_search), content,
+                getString(R.string.settings_search_close), null, null, null);
+        dialogRef[0] = dialog;
+        field.requestFocus();
+    }
+
+    /** One result line in the settings search: the name and its tab. */
+    private View settingsSearchRow(final SettingsEntry entry, final Dialog[] dialogRef) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        TextView title = label(entry.title, 14, TEXT, false);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        String tabName = entry.tab >= 0 && entry.tab < settingsTabs.size()
+                ? settingsTabs.get(entry.tab).getText().toString() : "";
+        TextView tab = label(tabName, 11, FAINT, false);
+        tab.setSingleLine(true);
+        LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        tabParams.setMargins(dp(10), 0, 0, 0);
+        row.addView(tab, tabParams);
+
+        row.setOnClickListener(v -> {
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            openSetting(entry);
+        });
+        return row;
+    }
+
+    /** Opens the tab of a found setting and brings its row into view. */
+    private void openSetting(final SettingsEntry entry) {
+        selectSettingsTab(entry.tab);
+        if (settingsScroll == null || entry.row == null) return;
+        settingsScroll.postDelayed(() -> {
+            entry.row.requestRectangleOnScreen(new android.graphics.Rect(
+                    0, 0, entry.row.getWidth(), entry.row.getHeight()), true);
+            entry.row.setAlpha(0.35f);
+            entry.row.animate().alpha(1f).setDuration(450).start();
+        }, 140);
+    }
+
+    /** Expands or folds the separate permissions card with a smooth height slide. */
     private void togglePermissions() {
         if (permissionsBody == null) return;
         permissionsExpanded = !permissionsExpanded;
-        try {
-            android.transition.AutoTransition transition =
-                    new android.transition.AutoTransition();
-            transition.setDuration(180);
-            android.transition.TransitionManager.beginDelayedTransition(
-                    permissionsCard, transition);
-        } catch (Exception ignored) { }
-        permissionsBody.setVisibility(permissionsExpanded ? View.VISIBLE : View.GONE);
+        final boolean expand = permissionsExpanded;
+        if (permissionsAnim != null) {
+            permissionsAnim.cancel();
+            permissionsAnim = null;
+        }
         if (permissionsArrow != null) {
+            permissionsArrow.animate().cancel();
             permissionsArrow.animate()
-                    .rotation(permissionsExpanded ? 180f : 0f)
-                    .setDuration(180)
+                    .rotation(expand ? 180f : 0f)
+                    .setDuration(220)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
                     .start();
         }
+
+        // Measure the full body height without changing its layout yet.
+        int cardWidth = permissionsCard.getWidth();
+        if (cardWidth <= 0) {
+            cardWidth = getResources().getDisplayMetrics().widthPixels - dp(64);
+        }
+        int innerWidth = Math.max(1, cardWidth - permissionsCard.getPaddingLeft()
+                - permissionsCard.getPaddingRight());
+        boolean wasVisible = permissionsBody.getVisibility() == View.VISIBLE;
+        permissionsBody.setVisibility(View.VISIBLE);
+        permissionsBody.measure(
+                View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        final int target = permissionsBody.getMeasuredHeight();
+        int start = wasVisible ? permissionsBody.getHeight() : 0;
+        if (start > target) start = target;
+        if (start <= 0) start = 0;
+
+        ViewGroup.LayoutParams params = permissionsBody.getLayoutParams();
+        params.height = start;
+        permissionsBody.setLayoutParams(params);
+
+        if ((expand && start == target) || (!expand && start == 0)) {
+            params.height = WRAP;
+            permissionsBody.setLayoutParams(params);
+            permissionsBody.setVisibility(expand ? View.VISIBLE : View.GONE);
+            return;
+        }
+
+        final ValueAnimator anim = ValueAnimator.ofInt(start, expand ? target : 0);
+        anim.setDuration(240L);
+        anim.setInterpolator(new android.view.animation.PathInterpolator(
+                0.22f, 0.82f, 0.26f, 1f));
+        // Move the page by the height the card actually gained or lost once
+        // that new height is laid out. Doing it here (instead of before the
+        // layout pass) means the scroll range already matches the new card
+        // height, so expanding and collapsing both track the animation frame
+        // by frame without a clamped or delayed jump at the end.
+        final View.OnLayoutChangeListener scrollFollower = new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if (settingsScroll == null) return;
+                int delta = (bottom - top) - (oldBottom - oldTop);
+                if (delta != 0) settingsScroll.scrollBy(0, delta);
+            }
+        };
+        permissionsBody.addOnLayoutChangeListener(scrollFollower);
+        anim.addUpdateListener(a -> {
+            int h = (int) a.getAnimatedValue();
+            ViewGroup.LayoutParams lp = permissionsBody.getLayoutParams();
+            lp.height = h;
+            permissionsBody.setLayoutParams(lp);
+        });
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (permissionsAnim != animation) return;
+                permissionsAnim = null;
+                permissionsBody.removeOnLayoutChangeListener(scrollFollower);
+                ViewGroup.LayoutParams lp = permissionsBody.getLayoutParams();
+                lp.height = WRAP;
+                permissionsBody.setLayoutParams(lp);
+                permissionsBody.setVisibility(permissionsExpanded ? View.VISIBLE : View.GONE);
+            }
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                if (permissionsAnim == animation) {
+                    permissionsAnim = null;
+                    permissionsBody.removeOnLayoutChangeListener(scrollFollower);
+                }
+            }
+        });
+        permissionsAnim = anim;
+        anim.start();
     }
 
     private void buildRecordings() {
         LinearLayout list = addScrollList(recordingsScroll, 2);
         recordingsPageList = list;
 
-        // Search a long list by name, folder, day or size, then narrow it by
-        // order it.
+        // Search & filter bar: a rounded search field with the compact sort
+        // control on its right, then a scrollable row of pill filters.
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        list.addView(searchRow, lp(MATCH, WRAP, 0, 12, 0, 0));
+
+        LinearLayout searchBox = new LinearLayout(this);
+        searchBox.setOrientation(LinearLayout.HORIZONTAL);
+        searchBox.setGravity(Gravity.CENTER_VERTICAL);
+        searchBox.setBackground(round(NAV_ACTIVE, 12, 0));
+        searchBox.setPadding(dp(12), 0, dp(12), 0);
+        searchRow.addView(searchBox, new LinearLayout.LayoutParams(0, dp(44), 1f));
+
+        ImageView searchIcon = new ImageView(this);
+        searchIcon.setImageResource(R.drawable.ic_search);
+        searchIcon.setColorFilter(FAINT);
+        LinearLayout.LayoutParams searchIconParams =
+                new LinearLayout.LayoutParams(dp(18), dp(18));
+        searchIconParams.setMargins(0, 0, dp(8), 0);
+        searchBox.addView(searchIcon, searchIconParams);
+
         recordingsSearchField = new EditText(this);
         recordingsSearchField.setHint(getString(R.string.recordings_search));
         recordingsSearchField.setText(recSearch);
@@ -1453,9 +2146,9 @@ public class MainActivity extends Activity {
         recordingsSearchField.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
         recordingsSearchField.setSingleLine(true);
         recordingsSearchField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        recordingsSearchField.setBackground(round(CARD, 12, BORDER));
-        recordingsSearchField.setPadding(dp(14), dp(10), dp(14), dp(10));
-        list.addView(recordingsSearchField, lp(MATCH, WRAP, 0, 10, 0, 0));
+        recordingsSearchField.setBackground(null);
+        recordingsSearchField.setPadding(0, 0, 0, 0);
+        searchBox.addView(recordingsSearchField, new LinearLayout.LayoutParams(0, MATCH, 1f));
         recordingsSearchField.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
@@ -1469,55 +2162,117 @@ public class MainActivity extends Activity {
             }
         });
 
-        LinearLayout controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        list.addView(controls, lp(MATCH, WRAP, 0, 8, 0, 0));
-
-        recSortChip = chipLabel("");
+        recSortChip = label("", 12, TEXT, true);
+        recSortChip.setGravity(Gravity.CENTER);
+        recSortChip.setPadding(dp(12), 0, dp(12), 0);
+        recSortChip.setBackground(round(CARD, 12, BORDER));
+        recSortChip.setClickable(true);
+        recSortChip.setFocusable(true);
         recSortChip.setOnClickListener(v -> chooseRecordingSort());
-        controls.addView(recSortChip, new LinearLayout.LayoutParams(MATCH, WRAP));
+        LinearLayout.LayoutParams sortParams = new LinearLayout.LayoutParams(WRAP, dp(44));
+        sortParams.setMargins(dp(8), 0, 0, 0);
+        searchRow.addView(recSortChip, sortParams);
         updateRecordingChips();
 
-        LinearLayout summaryRow = new LinearLayout(this);
-        summaryRow.setOrientation(LinearLayout.HORIZONTAL);
-        summaryRow.setGravity(Gravity.CENTER_VERTICAL);
-        list.addView(summaryRow, lp(MATCH, WRAP, 0, 12, 0, 0));
+        HorizontalScrollView filterScroll = new HorizontalScrollView(this);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        filterScroll.setClipToPadding(false);
+        filterScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterScroll.addView(filterRow, new FrameLayout.LayoutParams(WRAP, WRAP));
+        list.addView(filterScroll, lp(MATCH, WRAP, 0, 10, 0, 0));
 
-        recordingsSummary = label("", 12, FAINT, false);
-        summaryRow.addView(recordingsSummary, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        recFilterChips.clear();
+        for (int i = 0; i < 5; i++) {
+            final int which = i;
+            TextView chip = label("", 12, MUTED, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(14), 0, dp(14), 0);
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(WRAP, dp(34));
+            if (i > 0) chipParams.setMargins(dp(8), 0, 0, 0);
+            chip.setOnClickListener(v -> {
+                if (recFilter == which) return;
+                recFilter = which;
+                recordingsVisible = 20;
+                recordingsRedraw = true;
+                updateRecordingFilterChips(recordingsLoaded ? recordingsCache.size() : 0);
+                if (recordingsLoaded) renderRecordings(recordingsCache, true);
+            });
+            filterRow.addView(chip, chipParams);
+            recFilterChips.add(chip);
+        }
+        updateRecordingFilterChips(recordingsLoaded ? recordingsCache.size() : 0);
+
+        // Only shown while deleting several videos is being chosen.
+        recordingsSelectionRow = new LinearLayout(this);
+        recordingsSelectionRow.setOrientation(LinearLayout.HORIZONTAL);
+        recordingsSelectionRow.setGravity(Gravity.END);
+        recordingsSelectionRow.setVisibility(View.GONE);
+        list.addView(recordingsSelectionRow, lp(MATCH, WRAP, 0, 8, 0, 0));
 
         deleteSelectedButton = label("", 12, RED, true);
         deleteSelectedButton.setPadding(dp(12), dp(8), dp(4), dp(8));
         deleteSelectedButton.setVisibility(View.GONE);
         deleteSelectedButton.setOnClickListener(v -> confirmDeleteSelected());
-        summaryRow.addView(deleteSelectedButton, new LinearLayout.LayoutParams(WRAP, WRAP));
-
-        selectButton = label(getString(R.string.select_recordings), 12, TEXT, true);
-        selectButton.setPadding(dp(12), dp(8), dp(4), dp(8));
-        selectButton.setOnClickListener(v -> setSelectMode(!recordingsSelectMode));
-        summaryRow.addView(selectButton, new LinearLayout.LayoutParams(WRAP, WRAP));
-
-        recordingsHint = label("", 12, FAINT, false);
-        recordingsHint.setLineSpacing(dp(3), 1f);
-        list.addView(recordingsHint, lp(MATCH, WRAP, 0, 4, 0, 0));
+        recordingsSelectionRow.addView(deleteSelectedButton, new LinearLayout.LayoutParams(WRAP, WRAP));
 
         recordingsList = new LinearLayout(this);
         recordingsList.setOrientation(LinearLayout.VERTICAL);
-        list.addView(recordingsList, lp(MATCH, WRAP, 0, 10, 0, 0));
+        list.addView(recordingsList, lp(MATCH, WRAP, 0, 2, 0, 0));
     }
 
-    /** A small rounded control under the search field: sort and filter. */
-    private TextView chipLabel(String text) {
-        TextView view = label(text, 12, MUTED, true);
-        view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(10), dp(9), dp(10), dp(9));
-        view.setBackground(round(CARD, 10, BORDER));
-        view.setClickable(true);
-        return view;
+    /** Paints the filter pills; the active one is the dark solid capsule. */
+    private void updateRecordingFilterChips(int totalCount) {
+        if (recFilterChips.isEmpty()) return;
+        String[] labels = {
+                getString(R.string.filter_all_count, totalCount),
+                getString(R.string.filter_today),
+                getString(R.string.filter_landscape),
+                getString(R.string.filter_portrait),
+                getString(R.string.filter_short)
+        };
+        for (int i = 0; i < recFilterChips.size(); i++) {
+            TextView chip = recFilterChips.get(i);
+            boolean active = recFilter == i;
+            chip.setText(labels[i]);
+            chip.setTextColor(active ? PRIMARY_FG : MUTED);
+            chip.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            chip.setBackground(active ? round(PRIMARY, 17, 0)
+                    : round(0x00000000, 17, BORDER));
+        }
     }
 
     private void updateRecordingChips() {
-        if (recSortChip != null) recSortChip.setText(sortName(recSort));
+        if (recSortChip == null) return;
+        recSortChip.setText(shortSortName(recSort));
+        android.graphics.drawable.Drawable icon =
+                getResources().getDrawable(R.drawable.ic_sort, getTheme()).mutate();
+        icon.setColorFilter(MUTED, android.graphics.PorterDuff.Mode.SRC_IN);
+        icon.setBounds(0, 0, dp(14), dp(14));
+        recSortChip.setCompoundDrawables(icon, null, null, null);
+        recSortChip.setCompoundDrawablePadding(dp(6));
+    }
+
+    private String shortSortName(int which) {
+        int res;
+        switch (which) {
+            case 1: res = R.string.sort_short_oldest; break;
+            case 2: res = R.string.sort_short_largest; break;
+            case 3: res = R.string.sort_short_smallest; break;
+            case 4: res = R.string.sort_short_longest; break;
+            case 5: res = R.string.sort_short_shortest; break;
+            default: res = R.string.sort_short_newest; break;
+        }
+        return getString(res);
+    }
+
+    private void showRecordingsInfo() {
+        showCard(getString(R.string.recordings_info_title),
+                getString(R.string.hint_recordings, saveFolder()),
+                getString(R.string.action_ok), null, null, null);
     }
 
     private String sortName(int which) {
@@ -1551,6 +2306,7 @@ public class MainActivity extends Activity {
         List<Recording> out = new ArrayList<>();
         String query = recSearch == null ? "" : recSearch.toLowerCase(Locale.getDefault());
         for (Recording item : items) {
+            if (!matchesFilter(item)) continue;
             if (!query.isEmpty() && !matchesSearch(item, query)) continue;
             out.add(item);
         }
@@ -1565,6 +2321,17 @@ public class MainActivity extends Activity {
         }
         java.util.Collections.sort(out, order);
         return out;
+    }
+
+    /** The pill filters: all, today, landscape, portrait or a short clip. */
+    private boolean matchesFilter(Recording item) {
+        switch (recFilter) {
+            case 1: return dayDifference(item.added) == 0;
+            case 2: return item.width > 0 && item.height > 0 && item.width > item.height;
+            case 3: return item.width > 0 && item.height > 0 && item.height > item.width;
+            case 4: return item.duration > 0 && item.duration <= 30000L;
+            default: return true;
+        }
     }
 
     private boolean matchesSearch(Recording item, String query) {
@@ -1589,13 +2356,10 @@ public class MainActivity extends Activity {
             askedMediaAccess = true;
             requestPermissions(new String[]{Manifest.permission.READ_MEDIA_VIDEO}, REQ_MEDIA);
         }
-        if (recordingsHint != null) {
-            recordingsHint.setText(getString(R.string.hint_recordings, saveFolder()));
-        }
         if (!recordingsLoaded) {
             // First visit: the rows arrive with the read below in a moment, so
             // there is nothing to draw (and no "no recordings" flash).
-            if (recordingsSummary != null) recordingsSummary.setText("");
+            if (recordingsSummary != null) recordingsSummary.setText(recordingsSummaryText);
         }
         queryRecordings();
     }
@@ -1674,12 +2438,14 @@ public class MainActivity extends Activity {
             recordingsCache.addAll(items);
         }
         List<Recording> visible = recordingsView(items);
-        String signature = signatureOf(visible) + "#" + recSort + "#" + recSearch;
+        String signature = signatureOf(visible) + "#" + recSort + "#" + recSearch
+                + "#" + recFilter;
         if (!force && !recordingsRedraw && recordingsLoaded
                 && signature.equals(recordingsSignature)) return;
         recordingsRedraw = false;
         recordingsSignature = signature;
         recordingsLoaded = true;
+        updateRecordingFilterChips(items.size());
 
         recordingsList.removeAllViews();
 
@@ -1694,19 +2460,13 @@ public class MainActivity extends Activity {
 
         long totalSize = 0;
         for (Recording item : visible) totalSize += item.size;
-        if (recordingsSummary != null) {
-            String summary = videosCount(visible.size()) + " · " + formatSize(totalSize);
-            if (visible.size() != items.size()) {
-                summary = videosCount(visible.size()) + " / " + videosCount(items.size())
-                        + " · " + formatSize(totalSize);
-            }
-            recordingsSummary.setText(summary);
-        }
+        recordingsSummaryText = videosCount(visible.size()) + " • " + formatSize(totalSize);
+        if (recordingsSummary != null) recordingsSummary.setText(recordingsSummaryText);
         updateSelectBar();
 
         int shown = Math.min(recordingsVisible, visible.size());
         if (shown == 0) {
-            boolean narrowed = !recSearch.isEmpty();
+            boolean narrowed = !recSearch.isEmpty() || recFilter != 0;
             TextView empty = label(getString(narrowed
                     ? R.string.recordings_no_match : R.string.recordings_empty), 13, FAINT, false);
             empty.setLineSpacing(dp(3), 1f);
@@ -1736,21 +2496,20 @@ public class MainActivity extends Activity {
         int index = 0;
         for (java.util.Map.Entry<String, List<Recording>> entry : days.entrySet()) {
             List<Recording> group = entry.getValue();
-            if (!entry.getKey().isEmpty()) {
-                long groupSize = 0;
-                for (Recording item : group) groupSize += item.size;
-                LinearLayout header = new LinearLayout(this);
-                header.setOrientation(LinearLayout.HORIZONTAL);
-                header.setGravity(Gravity.CENTER_VERTICAL);
-                TextView day = label(entry.getKey(), 12, TEXT, true);
-                header.addView(day, new LinearLayout.LayoutParams(WRAP, WRAP));
-                TextView count = label("  ·  " + videosCount(group.size()) + " · "
-                        + formatSize(groupSize), 11, FAINT, false);
-                header.addView(count, new LinearLayout.LayoutParams(WRAP, WRAP));
-                recordingsList.addView(header, lp(MATCH, WRAP, 0, 14, 14, 4));
-            }
+            long groupSize = 0;
+            for (Recording item : group) groupSize += item.size;
+            LinearLayout header = new LinearLayout(this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            TextView day = label(entry.getKey().isEmpty()
+                    ? getString(R.string.recordings_all) : entry.getKey(), 13, TEXT, true);
+            header.addView(day, new LinearLayout.LayoutParams(0, WRAP, 1f));
+            TextView size = label(formatSize(groupSize), 12, FAINT, false);
+            size.setGravity(Gravity.END);
+            header.addView(size, new LinearLayout.LayoutParams(WRAP, WRAP));
+            recordingsList.addView(header, lp(MATCH, WRAP, 0, 16, 12, 4));
 
-            LinearLayout card = card();
+            LinearLayout card = recordingCard();
             recordingsList.addView(card, lp(MATCH, WRAP, 0, 0, 0, 0));
             for (int i = 0; i < group.size(); i++) {
                 if (i > 0) divider(card);
@@ -1854,13 +2613,13 @@ public class MainActivity extends Activity {
         // The first frame, with the length on it: the fastest way to tell two
         // recordings of the same day apart.
         FrameLayout thumbBox = new FrameLayout(this);
-        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(dp(78), dp(58));
-        boxParams.setMargins(0, 0, dp(14), 0);
+        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(dp(84), dp(62));
+        boxParams.setMargins(0, 0, dp(12), 0);
         row.addView(thumbBox, boxParams);
 
         final ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumb.setBackground(round(NAV, 10, BORDER));
+        thumb.setBackground(round(NAV, 12, BORDER));
         thumbBox.addView(thumb, new FrameLayout.LayoutParams(MATCH, MATCH));
         showThumbnail(item, thumb);
 
@@ -1877,12 +2636,12 @@ public class MainActivity extends Activity {
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         row.addView(texts, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        TextView nameView = label(item.title(), 15, TEXT, false);
+        TextView nameView = label(item.title(), 15, TEXT, true);
         nameView.setMaxLines(1);
         nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(nameView, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        TextView meta = label(item.meta(), 12, FAINT, false);
+        TextView meta = label(item.meta(), 12, MUTED, false);
         texts.addView(meta, lp(MATCH, WRAP, 0, 3, 0, 0));
 
         // The file name itself, so a recording is easy to find in a file
@@ -1900,6 +2659,13 @@ public class MainActivity extends Activity {
             path.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             texts.addView(path, lp(MATCH, WRAP, 0, 2, 0, 0));
         }
+
+        ImageView more = iconButton(R.drawable.ic_more_vert, FAINT);
+        more.setContentDescription(getString(R.string.recording_more_actions));
+        more.setVisibility(recordingsSelectMode ? View.GONE : View.VISIBLE);
+        more.setOnClickListener(v -> showRecordingActions(item));
+        pressEffect(more);
+        row.addView(more, new LinearLayout.LayoutParams(dp(32), dp(32)));
 
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
         if (index < 8) {
@@ -1954,7 +2720,7 @@ public class MainActivity extends Activity {
             } finally {
                 try { retriever.release(); } catch (Exception ignored) { }
             }
-            final Bitmap rounded = frame == null ? null : roundBitmap(frame, dp(10));
+            final Bitmap rounded = frame == null ? null : roundBitmap(frame, dp(12));
             if (rounded == null) return;
             thumbCache.put(key, rounded);
             handler.post(() -> {
@@ -2034,21 +2800,64 @@ public class MainActivity extends Activity {
         dot.setBackground(background);
     }
 
+    /** Marks every video on screen, or clears them when all are marked. */
+    private void toggleSelectAll() {
+        List<Recording> visible = recordingsView(recordingsCache);
+        int shown = Math.min(recordingsVisible, visible.size());
+        boolean allSelected = shown > 0;
+        for (int i = 0; i < shown; i++) {
+            if (!selectedRecordings.contains(visible.get(i).uri.toString())) {
+                allSelected = false;
+                break;
+            }
+        }
+        selectedRecordings.clear();
+        if (!allSelected) {
+            for (int i = 0; i < shown; i++) {
+                selectedRecordings.add(visible.get(i).uri.toString());
+            }
+        }
+        updateSelectBar();
+        if (recordingsLoaded) renderRecordings(recordingsCache, true);
+    }
+
+    /** True when every video currently on screen is marked. */
+    private boolean allVisibleSelected() {
+        List<Recording> visible = recordingsView(recordingsCache);
+        int shown = Math.min(recordingsVisible, visible.size());
+        if (shown == 0) return false;
+        for (int i = 0; i < shown; i++) {
+            if (!selectedRecordings.contains(visible.get(i).uri.toString())) return false;
+        }
+        return true;
+    }
+
     private void updateSelectBar() {
         if (selectButton == null) return;
         int count = selectedRecordings.size();
-        setButtonText(selectButton, getString(recordingsSelectMode
-                ? R.string.dialog_cancel : R.string.select_recordings),
-                recordingsSelectMode ? R.drawable.ic_close : R.drawable.ic_check,
-                TEXT);
-        deleteSelectedButton.setVisibility(
-                recordingsSelectMode && count > 0 ? View.VISIBLE : View.GONE);
-        if (count > 0) {
-            setButtonText(deleteSelectedButton,
-                    getString(R.string.delete_selected, count), R.drawable.ic_trash, RED);
+        selectButton.setText(getString(recordingsSelectMode
+                ? R.string.dialog_cancel : R.string.select_recordings));
+        if (selectAllButton != null) {
+            selectAllButton.setVisibility(recordingsSelectMode ? View.VISIBLE : View.GONE);
+            if (recordingsSelectMode) {
+                selectAllButton.setText(getString(allVisibleSelected()
+                        ? R.string.clear_selection : R.string.select_all));
+            }
         }
-        if (recordingsSelectMode) {
-            recordingsSummary.setText(getString(R.string.selected_count, count));
+        boolean showDelete = recordingsSelectMode && count > 0;
+        if (recordingsSelectionRow != null) {
+            recordingsSelectionRow.setVisibility(showDelete ? View.VISIBLE : View.GONE);
+        }
+        if (deleteSelectedButton != null) {
+            deleteSelectedButton.setVisibility(showDelete ? View.VISIBLE : View.GONE);
+            if (showDelete) {
+                setButtonText(deleteSelectedButton,
+                        getString(R.string.delete_selected, count), R.drawable.ic_trash, RED);
+            }
+        }
+        if (recordingsSummary != null) {
+            recordingsSummary.setText(recordingsSelectMode
+                    ? getString(R.string.selected_count, count) : recordingsSummaryText);
         }
     }
 
@@ -2590,7 +3399,7 @@ public class MainActivity extends Activity {
         if (bytes < 1024L * 1024L) return Math.max(1, bytes / 1024) + " KB";
         double mb = bytes / (1024.0 * 1024.0);
         if (mb < 1024) return Math.round(mb) + " MB";
-        return String.format(Locale.US, "%.1f GB", mb / 1024.0);
+        return String.format(Locale.getDefault(), "%.1f GB", mb / 1024.0);
     }
 
     private static String formatLength(long ms) {
@@ -2658,10 +3467,10 @@ public class MainActivity extends Activity {
 
         String meta() {
             StringBuilder out = new StringBuilder();
-            if (duration > 0) out.append(formatLength(duration)).append("  ·  ");
+            if (duration > 0) out.append(formatLength(duration)).append(" · ");
             out.append(formatSize(size));
             if (width > 0 && height > 0) {
-                out.append("  ·  ").append(width).append(" × ").append(height);
+                out.append(" · ").append(width).append(" × ").append(height);
             }
             return out.toString();
         }
@@ -2699,29 +3508,59 @@ public class MainActivity extends Activity {
             placeNavIndicator(targetSlot);
             return;
         }
-        // Both pages are visible for the slide: the new one follows the tab
-        // side and the old one drifts a little the other way.
+        // Both pages are visible for the stacked slide: the new page comes
+        // forward from the tab side over the old one, while the old page
+        // recedes behind it (smaller, dimmer and shifted a little the other
+        // way), like cards laid down in a cascade.
         oldView.setVisibility(View.VISIBLE);
         newView.setVisibility(View.VISIBLE);
         newView.bringToFront();
         oldView.setAlpha(1f);
         oldView.setTranslationX(0f);
+        oldView.setTranslationY(0f);
+        oldView.setScaleX(1f);
+        oldView.setScaleY(1f);
         newView.setAlpha(1f);
         newView.setTranslationX(dir * width);
+        newView.setTranslationY(0f);
+        newView.setScaleX(0.94f);
+        newView.setScaleY(0.94f);
+        int oldHeight = oldView.getHeight() > 0 ? oldView.getHeight() : contentArea.getHeight();
+        int newHeight = newView.getHeight() > 0 ? newView.getHeight() : contentArea.getHeight();
+        oldView.setPivotX(width / 2f);
+        oldView.setPivotY(oldHeight / 2f);
+        newView.setPivotX(width / 2f);
+        newView.setPivotY(newHeight / 2f);
         refreshScreenChrome(index);
         final View fOld = oldView;
         final View fNew = newView;
-        // The pages glide across while the pill springs to the new tab on its
-        // own (response 0.32 s, damping 0.78), so the pill can bounce a touch.
+        // The pages settle while the pill springs to the new tab on its own
+        // (response 0.32 s, damping 0.78), so the pill can bounce a touch.
         snapNavIndicator(targetSlot);
         final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(340L);
-        anim.setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0.85f, 0.25f, 1f));
+        anim.setDuration(380L);
+        anim.setInterpolator(new android.view.animation.PathInterpolator(
+                0.22f, 0.88f, 0.24f, 1f));
+        final float blurInMax = dp(2.4f);
+        final float blurOutMax = dp(1.2f);
         anim.addUpdateListener(a -> {
             float f = (float) a.getAnimatedValue();
-            fNew.setTranslationX(dir * width * (1f - f));
-            fOld.setTranslationX(-dir * width * 0.35f * f);
-            fOld.setAlpha(1f - 0.35f * f);
+            float in = f * f * (3f - 2f * f);
+            fNew.setTranslationX(dir * width * (1f - in));
+            float newScale = 0.94f + 0.06f * in;
+            fNew.setScaleX(newScale);
+            fNew.setScaleY(newScale);
+            float back = Math.min(1f, f * 1.12f);
+            fOld.setTranslationX(-dir * width * 0.16f * back);
+            float oldScale = 1f - 0.08f * back;
+            fOld.setScaleX(oldScale);
+            fOld.setScaleY(oldScale);
+            fOld.setAlpha(1f - 0.45f * back);
+            // A touch of motion blur that peaks mid-slide and is gone before
+            // the page settles, so nothing stays soft after the switch.
+            float peak = (float) Math.pow(Math.sin(Math.PI * f), 1.5);
+            setScreenBlur(fNew, blurInMax * peak);
+            setScreenBlur(fOld, blurOutMax * peak);
         });
         anim.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
@@ -2732,14 +3571,24 @@ public class MainActivity extends Activity {
                 fOld.setVisibility(View.GONE);
                 fOld.setAlpha(1f);
                 fOld.setTranslationX(0f);
+                fOld.setTranslationY(0f);
+                fOld.setScaleX(1f);
+                fOld.setScaleY(1f);
                 fNew.setVisibility(View.VISIBLE);
                 fNew.setAlpha(1f);
                 fNew.setTranslationX(0f);
+                fNew.setTranslationY(0f);
+                fNew.setScaleX(1f);
+                fNew.setScaleY(1f);
+                setScreenBlur(fOld, 0f);
+                setScreenBlur(fNew, 0f);
                 if (navIndicatorAnim == null) placeNavIndicator(targetSlot);
             }
             @Override
             public void onAnimationCancel(android.animation.Animator animation) {
                 if (pagerAnim == animation) pagerAnim = null;
+                setScreenBlur(fOld, 0f);
+                setScreenBlur(fNew, 0f);
             }
         });
         pagerAnim = anim;
@@ -2749,11 +3598,32 @@ public class MainActivity extends Activity {
 
     /** Updates the title, tabs and data of a screen without animating it. */
     private void refreshScreenChrome(int index) {
-        int title = index == 0 ? R.string.app_name
-                : index == 1 ? R.string.settings_title : R.string.nav_recordings;
-        if (screenTitle != null) screenTitle.setText(title);
+        int title = index == 0 ? R.string.app_name : R.string.settings_title;
+        boolean recordings = index == 2;
+        if (screenTitle != null) {
+            screenTitle.setText(title);
+            screenTitle.setVisibility(recordings ? View.GONE : View.VISIBLE);
+        }
+        if (recordingsTitleBox != null) {
+            recordingsTitleBox.setVisibility(recordings ? View.VISIBLE : View.GONE);
+        }
+        if (recordingsHeaderActions != null) {
+            recordingsHeaderActions.setVisibility(recordings ? View.VISIBLE : View.GONE);
+        }
+        if (settingsHeaderActions != null) {
+            settingsHeaderActions.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        }
+        if (homeHeaderActions != null) {
+            homeHeaderActions.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        }
         if (backButton != null) {
-            backButton.setVisibility(index == 0 ? View.GONE : View.VISIBLE);
+            // Bản ghi and Cài đặt have no back arrow: the nav bar reaches them.
+            backButton.setVisibility(index == 0 || recordings || index == 1
+                    ? View.GONE : View.VISIBLE);
+        }
+        if (rootView != null) {
+            rootView.setBackgroundColor(index == 0 || recordings || index == 1
+                    ? recordingsBackground() : BG);
         }
         styleNavItem(navRecord, navRecordIcon, navRecordLabel, index == 0);
         styleNavItem(navRecordings, navRecordingsIcon, navRecordingsLabel, index == 2);
@@ -2782,6 +3652,8 @@ public class MainActivity extends Activity {
             updateDrawModeValue();
             updateScreenOffValue();
             updateAccessValues();
+        } else if (index == 0) {
+            updateHomeUi();
         } else if (index == 2) {
             loadRecordings();
         }
@@ -2828,6 +3700,21 @@ public class MainActivity extends Activity {
             view.animate().cancel();
             view.setAlpha(1f);
             view.setTranslationX(0f);
+            view.setTranslationY(0f);
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+            setScreenBlur(view, 0f);
+        }
+    }
+
+    /** A brief GPU blur used only while a page is sliding, API 31+. */
+    private static void setScreenBlur(View view, float radius) {
+        if (view == null || Build.VERSION.SDK_INT < 31) return;
+        if (radius < 0.35f) {
+            view.setRenderEffect(null);
+        } else {
+            view.setRenderEffect(RenderEffect.createBlurEffect(
+                    radius, radius, Shader.TileMode.CLAMP));
         }
     }
 
@@ -3469,16 +4356,86 @@ public class MainActivity extends Activity {
     }
 
     private final class PagerArea extends FrameLayout {
+        private float downX;
+        private float downY;
+        private boolean absorbingSwipe;
+        private boolean touchInHorizontalScroll;
+
         PagerArea(Context context) { super(context); }
+
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
-            if (pagerInterceptTouch(ev)) return true;
+            // Screens change only from the bottom bar. A horizontal drag on
+            // the content is swallowed here (so it cannot end as a row click)
+            // but it never moves the pages; sideways scrollers keep working.
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    absorbingSwipe = false;
+                    View hit = deepChildAt(this, ev.getX(), ev.getY());
+                    touchInHorizontalScroll = hit != null && insideHorizontalScroll(hit);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!touchInHorizontalScroll && !absorbingSwipe) {
+                        if (pagerTouchSlop <= 0) {
+                            pagerTouchSlop = ViewConfiguration.get(getContext())
+                                    .getScaledTouchSlop();
+                        }
+                        float dx = Math.abs(ev.getX() - downX);
+                        float dy = Math.abs(ev.getY() - downY);
+                        if (dx > pagerTouchSlop && dx > dy * 1.2f) {
+                            absorbingSwipe = true;
+                            return true;
+                        }
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    absorbingSwipe = false;
+                    touchInHorizontalScroll = false;
+                    break;
+            }
             return super.onInterceptTouchEvent(ev);
         }
+
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
-            if (pagerHandleTouch(ev)) return true;
+            if (absorbingSwipe) {
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    absorbingSwipe = false;
+                }
+                return true;
+            }
             return super.onTouchEvent(ev);
+        }
+
+        private View deepChildAt(ViewGroup parent, float x, float y) {
+            for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+                View child = parent.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE) continue;
+                float cx = x - child.getLeft() + parent.getScrollX();
+                float cy = y - child.getTop() + parent.getScrollY();
+                if (cx >= 0 && cx < child.getWidth() && cy >= 0 && cy < child.getHeight()) {
+                    if (child instanceof ViewGroup) {
+                        View deeper = deepChildAt((ViewGroup) child, cx, cy);
+                        if (deeper != null) return deeper;
+                    }
+                    return child;
+                }
+            }
+            return null;
+        }
+
+        private boolean insideHorizontalScroll(View view) {
+            View current = view;
+            while (current != null && current != this) {
+                if (current instanceof HorizontalScrollView) return true;
+                if (!(current.getParent() instanceof View)) break;
+                current = (View) current.getParent();
+            }
+            return false;
         }
     }
 
@@ -3488,6 +4445,7 @@ public class MainActivity extends Activity {
         int color = active ? TEXT : FAINT;
         icon.setColorFilter(color);
         label.setTextColor(color);
+        label.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         icon.animate().cancel();
         label.animate().cancel();
         if (active) {
@@ -3816,13 +4774,23 @@ public class MainActivity extends Activity {
         return view;
     }
 
+    /** Flat white card for a day's recordings: 16dp corners, 1px border, no lift. */
+    private LinearLayout recordingCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 16, BORDER));
+        card.setPadding(dp(14), dp(2), dp(8), dp(2));
+        card.setElevation(0);
+        return card;
+    }
+
     private LinearLayout card() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(CARD, 14, BORDER));
+        card.setBackground(round(CARD, 16, BORDER));
         card.setPadding(dp(16), dp(2), dp(16), dp(2));
-        // A quiet lift under every card gives the flat zinc surface depth.
-        card.setElevation(dp(2));
+        // Flat white card with a hairline border, like the settings mock-up.
+        card.setElevation(0);
         return card;
     }
 
@@ -3857,6 +4825,7 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> onClick.run());
         }
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        registerSettingsEntry(nameRes, row);
         return statusView;
     }
 
@@ -3932,7 +4901,108 @@ public class MainActivity extends Activity {
         }
 
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        registerSettingsEntry(nameRes, row);
         return valueView;
+    }
+
+    /** Quality row with the estimated size per minute as a second line. */
+    private TextView addBitrateRow(LinearLayout parent, int iconRes, int nameRes,
+                                   Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(11), 0, dp(11));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        iconParams.setMargins(0, 0, dp(12), 0);
+        row.addView(icon, iconParams);
+
+        TextView nameView = label(getString(nameRes), 14, TEXT, false);
+        row.addView(nameView, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        LinearLayout valueColumn = new LinearLayout(this);
+        valueColumn.setOrientation(LinearLayout.VERTICAL);
+        valueColumn.setGravity(Gravity.END);
+        LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        columnParams.setMargins(dp(12), 0, 0, 0);
+        row.addView(valueColumn, columnParams);
+
+        TextView valueView = label("", 14, MUTED, false);
+        valueView.setGravity(Gravity.END);
+        valueView.setMaxLines(1);
+        valueColumn.addView(valueView, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        bitrateSubView = label("", 11, FAINT, false);
+        bitrateSubView.setGravity(Gravity.END);
+        bitrateSubView.setMaxLines(1);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        subParams.setMargins(0, dp(2), 0, 0);
+        valueColumn.addView(bitrateSubView, subParams);
+
+        ImageView chevronView = new ImageView(this);
+        chevronView.setImageResource(R.drawable.ic_chevron);
+        chevronView.setColorFilter(FAINT);
+        LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        chevronParams.setMargins(dp(4), 0, 0, 0);
+        row.addView(chevronView, chevronParams);
+
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> {
+            toggleHintForRow(v);
+            onClick.run();
+        });
+        parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        registerSettingsEntry(nameRes, row);
+        return valueView;
+    }
+
+    /** Row whose value is a status pill on the right (Shizuku connection). */
+    private TextView addStatusRow(LinearLayout parent, int iconRes, int nameRes,
+                                  Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(MUTED);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        iconParams.setMargins(0, 0, dp(12), 0);
+        row.addView(icon, iconParams);
+
+        TextView nameView = label(getString(nameRes), 14, TEXT, false);
+        row.addView(nameView, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        TextView statusView = label("", 11, MUTED, false);
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setSingleLine(true);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        statusParams.setMargins(dp(10), 0, 0, 0);
+        row.addView(statusView, statusParams);
+
+        ImageView chevronView = new ImageView(this);
+        chevronView.setImageResource(R.drawable.ic_chevron);
+        chevronView.setColorFilter(FAINT);
+        LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(dp(18), dp(18));
+        chevronParams.setMargins(dp(4), 0, 0, 0);
+        row.addView(chevronView, chevronParams);
+
+        if (onClick != null) {
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                toggleHintForRow(v);
+                onClick.run();
+            });
+        }
+        parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        registerSettingsEntry(nameRes, row);
+        return statusView;
     }
 
     /** A row whose option is on/off, with an iOS-style shadcn switch. */
@@ -3968,6 +5038,7 @@ public class MainActivity extends Activity {
             toggle.performClick();
         });
         parent.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+        registerSettingsEntry(nameRes, row);
         return toggle;
     }
 
@@ -3991,14 +5062,21 @@ public class MainActivity extends Activity {
     private void addHint(LinearLayout parent, int textRes) {
         final TextView view = label(getString(textRes), 12, FAINT, false);
         view.setLineSpacing(dp(3), 1f);
-        view.setPadding(dp(4), dp(10), dp(4), dp(12));
+        view.setPadding(dp(4), dp(8), dp(4), dp(2));
         view.setClickable(true);
         view.setFocusable(true);
-        view.setVisibility(View.GONE);
-        parent.addView(view, lp(MATCH, WRAP, 0, 0, 0, 0));
+        // The note sits below the card of its group and stays folded away
+        // when the app opens; tapping the option row brings it up.
+        final ViewGroup wrap = parent.getParent() instanceof LinearLayout
+                ? (ViewGroup) parent.getParent() : null;
+        if (wrap != null) {
+            wrap.addView(view, new LinearLayout.LayoutParams(MATCH, WRAP));
+        } else {
+            parent.addView(view, lp(MATCH, WRAP, 0, 0, 0, 0));
+        }
 
         LinearLayout owner = null;
-        for (int i = parent.getChildCount() - 2; i >= 0; i--) {
+        for (int i = parent.getChildCount() - 1; i >= 0; i--) {
             View child = parent.getChildAt(i);
             if (child instanceof LinearLayout) {
                 owner = (LinearLayout) child;
@@ -4006,13 +5084,15 @@ public class MainActivity extends Activity {
             }
         }
         final boolean[] expanded = {false};
+        view.setVisibility(View.GONE);
+        final ViewGroup animParent = wrap != null ? wrap : parent;
         final Runnable toggle = () -> {
             expanded[0] = !expanded[0];
             try {
                 android.transition.AutoTransition transition =
                         new android.transition.AutoTransition();
                 transition.setDuration(180);
-                android.transition.TransitionManager.beginDelayedTransition(parent, transition);
+                android.transition.TransitionManager.beginDelayedTransition(animParent, transition);
             } catch (Exception ignored) { }
             view.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
         };
@@ -4051,7 +5131,8 @@ public class MainActivity extends Activity {
         mainLabel.setText(recording ? R.string.stop_recording : R.string.start_recording);
         mainLabel.setTextColor(foreground);
         mainIcon.setImageResource(recording ? R.drawable.ic_stop : R.drawable.ic_record);
-        mainIcon.setColorFilter(foreground);
+        // The idle state shows a red record ring on the dark button.
+        mainIcon.setColorFilter(recording ? Color.WHITE : RED);
         mainIcon.setAlpha(1f);
         if (!changed) return;
         animateRecordButton(recording);
@@ -4298,7 +5379,7 @@ public class MainActivity extends Activity {
     private android.graphics.drawable.Drawable mainButtonBackground(int color) {
         android.content.res.ColorStateList ripple = android.content.res.ColorStateList.valueOf(
                 color == RED ? 0x40FFFFFF : 0x33FFFFFF);
-        return new android.graphics.drawable.RippleDrawable(ripple, round(color, 14, 0), null);
+        return new android.graphics.drawable.RippleDrawable(ripple, round(color, 16, 0), null);
     }
 
     /** Springy press feedback for the start/stop button without waiting. */
@@ -4474,9 +5555,14 @@ public class MainActivity extends Activity {
     private void updateQualityValues() {
         setValue(resolutionValueView, resolutionLabel());
         updateRegionValue();
-        setValue(bitrateValueView, getString(R.string.value_mbps,
-                perfMode ? Math.min(bitrateMbps, ScreenRecorder.GAMING_MAX_BITRATE_MBPS)
-                        : bitrateMbps));
+        int effectiveBitrate = perfMode
+                ? Math.min(bitrateMbps, ScreenRecorder.GAMING_MAX_BITRATE_MBPS)
+                : bitrateMbps;
+        setValue(bitrateValueView, getString(R.string.value_mbps, effectiveBitrate));
+        if (bitrateSubView != null) {
+            setValue(bitrateSubView, getString(R.string.value_mb_per_min,
+                    Math.max(1, Math.round(effectiveBitrate * 7.5f))));
+        }
         setValue(fpsValueView, getString(R.string.value_fps, effectiveFps()));
         setValue(codecValueView, codecLabel());
         if (performanceSwitch != null) performanceSwitch.setChecked(perfMode, false);
@@ -4489,7 +5575,7 @@ public class MainActivity extends Activity {
                     ? getString(R.string.value_countdown_off)
                     : getString(R.string.value_countdown_sec, countdownSec));
         }
-        setValue(heroBody, summaryLine());
+        updateHomeUi();
     }
 
     private void updateSampleRateValue() {
@@ -4506,6 +5592,7 @@ public class MainActivity extends Activity {
         else if (audioSource == ScreenRecorder.AUDIO_INTERNAL_MIC) res = R.string.audio_internal_mic;
         else res = R.string.audio_none;
         setValue(audioValueView, getString(res));
+        updateHomeUi();
     }
 
     private void updateLanguageValue() {
@@ -4514,7 +5601,7 @@ public class MainActivity extends Activity {
     }
 
     private void chooseUiScale() {
-        final int[] values = {70, 80, 90, 100, 110, 120, 130};
+        final int[] values = {70, 80, 90, 100, 110, 120};
         final String[] names = new String[values.length];
         int checked = 3;
         for (int i = 0; i < values.length; i++) {
@@ -4607,9 +5694,19 @@ public class MainActivity extends Activity {
         permissionsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11));
         permissionsBadge.setTextColor(all ? GREEN : MUTED);
         int bg = all ? ((GREEN & 0x00FFFFFF) | 0x26000000) : NAV_ACTIVE;
-        permissionsBadge.setBackground(round(bg, 6, 0));
-        int padH = dp(8);
-        int padV = dp(3);
+        permissionsBadge.setBackground(round(bg, all ? 12 : 6, 0));
+        if (all) {
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(GREEN);
+            dot.setBounds(0, 0, dp(7), dp(7));
+            permissionsBadge.setCompoundDrawables(dot, null, null, null);
+            permissionsBadge.setCompoundDrawablePadding(dp(5));
+        } else {
+            permissionsBadge.setCompoundDrawables(null, null, null, null);
+        }
+        int padH = dp(9);
+        int padV = dp(4);
         if (permissionsBadge.getPaddingLeft() != padH
                 || permissionsBadge.getPaddingTop() != padV) {
             permissionsBadge.setPadding(padH, padV, padH, padV);
@@ -4701,10 +5798,30 @@ public class MainActivity extends Activity {
     private void updateShizukuValue() {
         if (shizukuValueView == null) return;
         int res;
+        boolean connected = false;
         if (!ShizukuBridge.installed(this)) res = R.string.shizuku_not_installed;
         else if (!ShizukuBridge.running()) res = R.string.shizuku_not_running;
         else if (!ShizukuBridge.allowed()) res = R.string.shizuku_no_permission;
-        else res = R.string.shizuku_connected;
+        else {
+            res = R.string.shizuku_connected;
+            connected = true;
+        }
+        if (connected) {
+            shizukuValueView.setTextColor(GREEN);
+            shizukuValueView.setBackground(round((GREEN & 0x00FFFFFF) | 0x26000000, 12, 0));
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(GREEN);
+            dot.setBounds(0, 0, dp(7), dp(7));
+            shizukuValueView.setCompoundDrawables(dot, null, null, null);
+            shizukuValueView.setCompoundDrawablePadding(dp(5));
+            shizukuValueView.setPadding(dp(9), dp(4), dp(9), dp(4));
+        } else {
+            shizukuValueView.setTextColor(MUTED);
+            shizukuValueView.setBackground(null);
+            shizukuValueView.setCompoundDrawables(null, null, null, null);
+            shizukuValueView.setPadding(0, 0, 0, 0);
+        }
         setValue(shizukuValueView, getString(res));
     }
 
@@ -4985,10 +6102,7 @@ public class MainActivity extends Activity {
     }
 
     private void status(int res, int color) {
-        if (statusView == null) return;
-        statusView.setVisibility(View.VISIBLE);
-        statusView.setText(res);
-        statusView.setTextColor(color);
+        status(getString(res), color);
     }
 
     // ---------- Dialogs ----------
@@ -5225,7 +6339,7 @@ public class MainActivity extends Activity {
         scroller.setVerticalScrollBarEnabled(false);
         scroller.addView(rows, new ScrollView.LayoutParams(MATCH, WRAP));
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(MATCH,
-                items.length > 9 ? dp(46) * 9 : WRAP);
+                items.length > 7 ? dp(48) * 7 : WRAP);
         card.addView(scroller, listParams);
 
         Button cancel = new Button(this);
@@ -5587,9 +6701,6 @@ public class MainActivity extends Activity {
 
     private void updateStorageValue() {
         setValue(storageValueView, saveFolder());
-        if (recordingsHint != null) {
-            recordingsHint.setText(getString(R.string.hint_recordings, saveFolder()));
-        }
     }
 
     // ---------- Screen orientation ----------
@@ -5645,6 +6756,7 @@ public class MainActivity extends Activity {
                 : "landscape".equals(orientation) ? R.string.orientation_landscape
                 : R.string.orientation_auto;
         setValue(orientationValueView, getString(res));
+        updateHomeUi();
     }
 
     // ---------- Drawing on screen ----------
@@ -5755,12 +6867,22 @@ public class MainActivity extends Activity {
 
     private void chooseBitrate() {
         if (blockWhileRecording()) return;
-        final int[] values = {15, 20, 25, 32, 40, 50};
+        final int[] base = {15, 20, 25, 32, 40, 50};
+        int cap = perfMode ? ScreenRecorder.GAMING_MAX_BITRATE_MBPS : Integer.MAX_VALUE;
+        java.util.ArrayList<Integer> options = new java.util.ArrayList<>();
+        for (int v : base) {
+            int effective = Math.min(v, cap);
+            if (!options.contains(effective)) options.add(effective);
+        }
+        final int[] values = new int[options.size()];
         final String[] names = new String[values.length];
+        int currentEffective = Math.min(bitrateMbps, cap);
         int checked = 0;
         for (int i = 0; i < values.length; i++) {
-            names[i] = getString(R.string.value_mbps, values[i]);
-            if (values[i] == bitrateMbps) checked = i;
+            values[i] = options.get(i);
+            names[i] = getString(R.string.value_mbps_with_size, values[i],
+                    Math.max(1, Math.round(values[i] * 7.5f)));
+            if (values[i] == currentEffective) checked = i;
         }
         showChoices(getString(R.string.title_quality), names, checked, which -> {
             bitrateMbps = values[which];
@@ -6274,7 +7396,7 @@ public class MainActivity extends Activity {
             startRecorderService(intent);
             uiStartPending = true;
             uiStartPendingAt = System.currentTimeMillis();
-            status(R.string.status_starting, MUTED);
+            status(R.string.notification_starting, MUTED);
             // Switch the main button to Stop at once, during the countdown and
             // setup too, instead of leaving it on Start for those seconds.
             updateUi();
@@ -6303,17 +7425,24 @@ public class MainActivity extends Activity {
         if (statusView == null) return;
         statusView.setVisibility(View.VISIBLE);
         boolean same = text != null && text.contentEquals(statusView.getText());
+        int dotColor = color == RED ? RED
+                : color == GREEN ? statusReadyColor()
+                : text != null && text.contentEquals(getString(R.string.home_status_ready))
+                        ? statusReadyColor() : STATUS_BUSY_COLOR;
+        setStatusDotColor(dotColor);
+        if (dotAnimator == null) {
+            if (recordingDot != null) recordingDot.setAlpha(1f);
+        }
         statusView.setTextColor(color);
-        if (same && statusView.getAlpha() == 1f) return;
+        // The pill is drawn over the top bar, so the text switches in place:
+        // no fade or slide that could leave it looking half covered while
+        // the recorder is busy starting up.
+        if (same && statusView.getAlpha() == 1f
+                && statusView.getTranslationY() == 0f) return;
         statusView.animate().cancel();
         statusView.setText(text);
-        if (same) {
-            statusView.setAlpha(1f);
-            return;
-        }
-        statusView.setAlpha(0f);
-        statusView.setTranslationY(dp(4));
-        statusView.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        statusView.setAlpha(1f);
+        statusView.setTranslationY(0f);
     }
 
     // ---------- State refresh ----------
@@ -6348,20 +7477,22 @@ public class MainActivity extends Activity {
                 String title = getString(RecorderService.isPaused
                         ? R.string.hero_paused_title
                         : R.string.hero_recording_title)
-                        + "  " + formatDuration(elapsed);
-                // Setting the same text again would re-lay out the row for nothing.
-                if (!title.contentEquals(heroTitle.getText())) heroTitle.setText(title);
-                statusView.setVisibility(View.GONE);
+                        + " " + formatDuration(elapsed);
+                if (statusView != null) {
+                    statusView.animate().cancel();
+                    statusView.setAlpha(1f);
+                    statusView.setTranslationY(0f);
+                    statusView.setTextColor(RED);
+                    if (!title.contentEquals(statusView.getText())) statusView.setText(title);
+                }
             } else {
                 stopDotAnimation();
-                String title = getString(R.string.notification_starting);
-                if (!title.contentEquals(heroTitle.getText())) heroTitle.setText(title);
+                status(getString(R.string.notification_starting), MUTED);
             }
         } else {
             if (uiRecording) {
                 uiRecording = false;
                 setMainButton(false);
-                heroTitle.setText(R.string.hero_ready_title);
                 stopDotAnimation();
             }
             if (sawRecording) {
@@ -6379,13 +7510,14 @@ public class MainActivity extends Activity {
             if (RecorderService.lastError != null) {
                 status(RecorderService.lastError, RED);
             } else {
-                status(getString(R.string.status_ready, saveFolder()), MUTED);
+                status(getString(R.string.home_status_ready), MUTED);
             }
         }
     }
 
     private void startDotAnimation() {
         if (recordingDot == null) return;
+        setStatusDotColor(RED);
         recordingDot.setVisibility(View.VISIBLE);
         if (dotAnimator != null) return;
         dotAnimator = ValueAnimator.ofFloat(1f, 0.3f);
@@ -6407,8 +7539,9 @@ public class MainActivity extends Activity {
         }
         if (recordingDot != null) {
             recordingDot.setAlpha(1f);
-            recordingDot.setVisibility(View.GONE);
+            recordingDot.setVisibility(View.VISIBLE);
         }
+        setStatusDotColor(statusReadyColor());
     }
 
     private void showResultDialog(final Uri uri, String error) {
