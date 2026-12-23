@@ -46,11 +46,11 @@
     <string name="title_screen_off">Screen off while recording</string>
     <string name="screen_off_stop">Stop and save</string>
     <string name="screen_off_resume">Record again when the screen is back</string>
-    <string name="hint_screen_off">Android ends a screen recording when the display goes dark. “Stop and save” keeps what was recorded; “Record again” saves it too and starts a new recording as soon as you unlock the phone.</string>
-    <string name="saved_screen_off_resume">The screen was turned off, and Android ends a screen recording when that happens. What was recorded is saved; unlock the phone and a new recording starts by itself.</string>
+    <string name="hint_screen_off">Android ends a screen recording when the display goes dark or the phone locks. “Stop and save” keeps what was recorded; “Record again” saves it too and opens Android’s capture prompt again as soon as you unlock the phone, even after a quick press of the power button.</string>
+    <string name="saved_screen_off_resume">The screen was turned off, and Android ends a screen recording when that happens. What was recorded is saved; unlock the phone and confirm Android’s capture prompt to record again.</string>
     <string name="notification_resume">Record again</string>
     <string name="wait_unlock_title">Recording saved</string>
-    <string name="wait_unlock_text">Unlock the phone and a new recording starts by itself</string>
+    <string name="wait_unlock_text">Unlock the phone to record again</string>
     <string name="shizuku_need_title">Shizuku</string>
     <string name="shizuku_not_installed">Not installed</string>
     <string name="shizuku_not_running">Not running</string>
@@ -333,6 +333,7 @@
     <string name="action_delete">Delete</string>
     <string name="delete_title">Delete this recording?</string>
     <string name="delete_body">%1$s is removed from your phone for good.</string>
+    <string name="delete_failed">Could not delete the video</string>
 
     <string name="setup_battery_title">Battery use</string>
     <string name="setup_battery_body">Set battery use to “Unrestricted” so recording keeps running in the background and the Control Center tile starts instantly.</string>
@@ -385,6 +386,10 @@
     <string name="player_rotate">Rotate screen</string>
 
     <string name="section_beta">BETA</string>
+    <string name="row_standard_frame">Standard 16:9 / 9:16 video (beta)</string>
+    <string name="hint_standard_frame">Records the chosen 4K, 2K, Full HD or other size in a true 16:9 frame (9:16 in portrait) instead of the phone\'s own shape, even with Performance mode on. The picture is stretched to fill the frame with no black bars.</string>
+    <string name="standard_frame_on">Standard 16:9 / 9:16 frame on</string>
+    <string name="standard_frame_off">Standard 16:9 / 9:16 frame off</string>
     <string name="row_island">Super Island</string>
     <string name="hint_island_beta">Beta, Xiaomi only. Focus Notification must be approved by Xiaomi for this app before HyperOS can show the island. Shizuku cannot grant an unknown system permission.</string>
     <string name="island_value_off">Off · beta</string>
@@ -464,6 +469,7 @@
     <string name="title_aspect_ratio">Frame aspect ratio</string>
     <string name="aspect_original">Original · no black bars</string>
     <string name="aspect_16_9">Force 16:9 · black bars</string>
+    <string name="aspect_standard_stretch">Standard 16:9 / 9:16 · stretch</string>
     <string name="value_native_16_9">Native 16:9 · %1$s</string>
     <string name="row_sample_rate">Sample rate</string>
     <string name="hint_sample_rate">48 kHz is the usual choice for video. Pick 44.1 kHz if your device or audio source needs it.</string>

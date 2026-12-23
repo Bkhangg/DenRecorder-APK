@@ -84,6 +84,8 @@ public class ScreenRecorder {
     private int sampleRate = SAMPLE_RATE;
     /** Force a 16:9 output frame with black bars, fitting the whole picture inside. */
     private boolean force16x9;
+    /** Beta standard frame: stretch the picture to fill the 16:9 / 9:16 canvas. */
+    private boolean stretchFrame;
 
     private MediaCodec videoCodec;
     private MediaCodec audioCodec;
@@ -225,6 +227,11 @@ public class ScreenRecorder {
         force16x9 = on;
     }
 
+    /** With the 16:9 / 9:16 frame on, stretch the picture to fill it (no bars). */
+    public void setStretchFrame(boolean on) {
+        stretchFrame = on;
+    }
+
     /**
      * Output size for a forced 16:9 frame. The picked width is the short side
      * (480, 720, 1080, 1440, 2160); 0 keeps the screen's short side. The frame
@@ -333,7 +340,7 @@ public class ScreenRecorder {
                     cropRegion != null ? cropRegion
                             : new Rect(0, 0, nativeWidth & ~1, nativeHeight & ~1),
                     nativeWidth, nativeHeight, dpi,
-                    inputSurface, width, height, fps, force16x9);
+                    inputSurface, width, height, fps, force16x9 && !stretchFrame);
             cropMirror.start();
         } else {
             virtualDisplay = projection.createVirtualDisplay(

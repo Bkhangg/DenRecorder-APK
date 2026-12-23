@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SHIZUKU = 1006;
     private static final int REQ_REGION_OVERLAY = 1012;
     private static final int REQ_ROW_PERMISSIONS = 1013;
+    private static final int REQ_DELETE_MEDIA = 1014;
 
     /** Every file DenRecorder writes starts with this name. */
     private static final String SCREEN_RECORDING_PREFIX = "DenRecorder_";
@@ -208,6 +209,9 @@ public class MainActivity extends Activity {
 
     private TextView resolutionValueView;
     private TextView aspectRatioValueView;
+    /** Beta: record in a standard 16:9 / 9:16 frame at the picked size. */
+    private boolean standardFrameBeta;
+    private ShadcnSwitch standardFrameSwitch;
     private TextView regionValueView;
     /** Set when the area frame was asked for but the overlay permission is missing. */
     private boolean pendingRegionPick;
@@ -278,6 +282,10 @@ public class MainActivity extends Activity {
     private boolean recordingsQueryAgain;
     private final java.util.LinkedHashSet<String> selectedRecordings =
             new java.util.LinkedHashSet<>();
+    /** MediaStore items waiting for Android's delete confirmation. */
+    private final List<Uri> pendingDeleteUris = new ArrayList<>();
+    private boolean pendingDeleteFromSelection;
+    private String pendingDeleteToast;
     private TextView selectButton;
     /** "Select all" / "Clear" beside it while choosing videos to delete. */
     private TextView selectAllButton;
@@ -538,6 +546,7 @@ public class MainActivity extends Activity {
         audioSource = prefs.getInt("audio", ScreenRecorder.AUDIO_INTERNAL);
         sampleRate = prefs.getInt("sampleRate", 48000);
         aspectRatio = prefs.getString("aspectRatio", "original");
+        standardFrameBeta = prefs.getBoolean("standardFrameBeta", false);
         countdownSec = prefs.getInt("countdownSec", 3);
         resWidth = prefs.getInt("resWidth", 0);
         videoFps = prefs.getInt("fps", 60);
@@ -1490,7 +1499,7 @@ public class MainActivity extends Activity {
         if (homeConfigTitle != null) {
             String size = !force16x9() && !perfMode && prefs.getBoolean("regionOn", false)
                     ? regionSize()[0] + " × " + regionSize()[1]
-                    : dims(perfMode ? 0 : resWidth);
+                    : dims(shownResWidth());
             homeConfigTitle.setText(size + " · " + effectiveFps() + " fps");
         }
         if (homeConfigSub != null) {
@@ -1733,6 +1742,14 @@ public class MainActivity extends Activity {
             addHint(islandCard, R.string.hint_island_beta);
         }
 
+        // Beta features live together on their own tab, each behind a switch.
+        LinearLayout betaCard = settingsSection(list, R.string.tab_beta,
+                R.string.section_beta);
+        standardFrameSwitch = addSwitchRow(betaCard, R.drawable.ic_sparkle,
+                R.string.row_standard_frame, standardFrameBeta,
+                this::onStandardFrameSwitch);
+        addHint(betaCard, R.string.hint_standard_frame);
+
         LinearLayout aboutCard = settingsSection(list, R.string.tab_about,
                 R.string.section_about);
         addRow(aboutCard, R.drawable.ic_info, R.string.row_version, versionName(), false, null);
@@ -1882,13 +1899,11 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        // The picked pill is kept in view when it was off to the side. A tab
-        // near either end snaps the row all the way to that end of the bar so
-        // the first and last pills sit flush instead of leaving a cut-off gap.
+        // The tab row is split down the middle: tapping a pill on the left
+        // half scrolls the row all the way to the start, and tapping one on
+        // the right half scrolls it all the way to the end.
         if (index < settingsTabs.size() && settingsTabScroll != null) {
             final TextView tab = settingsTabs.get(index);
-            final int picked = index;
-            final int count = settingsTabs.size();
             settingsTabScroll.post(() -> {
                 if (settingsTabRow == null) return;
                 int viewport = settingsTabScroll.getWidth()
@@ -1896,19 +1911,9 @@ public class MainActivity extends Activity {
                         - settingsTabScroll.getPaddingRight();
                 int rowWidth = settingsTabRow.getWidth();
                 int max = Math.max(0, rowWidth - viewport);
-                int target;
-                if (picked == 0) {
-                    target = 0;
-                } else if (picked == count - 1) {
-                    target = max;
-                } else {
-                    int margin = dp(14);
-                    target = tab.getLeft() - margin;
-                    if (tab.getRight() + margin > target + viewport) {
-                        target = tab.getRight() + margin - viewport;
-                    }
-                    target = Math.max(0, Math.min(max, target));
-                }
+                int scrollX = settingsTabScroll.getScrollX();
+                int tabCenter = (tab.getLeft() + tab.getRight()) / 2 - scrollX;
+                int target = tabCenter < viewport / 2 ? 0 : max;
                 settingsTabScroll.smoothScrollTo(target, 0);
             });
         }
@@ -2199,12 +2204,17 @@ public class MainActivity extends Activity {
                 recordingsVisible = 20;
                 recordingsRedraw = true;
                 updateRecordingFilterChips(recordingsLoaded ? recordingsCache.size() : 0);
+                scrollFilterChipIntoView(filterScroll, filterRow, chip, which);
                 if (recordingsLoaded) renderRecordings(recordingsCache, true);
             });
             filterRow.addView(chip, chipParams);
             recFilterChips.add(chip);
         }
         updateRecordingFilterChips(recordingsLoaded ? recordingsCache.size() : 0);
+        if (recFilter >= 0 && recFilter < recFilterChips.size()) {
+            scrollFilterChipIntoView(filterScroll, filterRow,
+                    recFilterChips.get(recFilter), recFilter);
+        }
 
         // Only shown while deleting several videos is being chosen.
         recordingsSelectionRow = new LinearLayout(this);
@@ -2222,6 +2232,38 @@ public class MainActivity extends Activity {
         recordingsList = new LinearLayout(this);
         recordingsList.setOrientation(LinearLayout.VERTICAL);
         list.addView(recordingsList, lp(MATCH, WRAP, 0, 2, 0, 0));
+    }
+
+    /**
+     * Scrolls the filter row so the tapped pill is fully visible: the first
+     * and last pills snap flush to the ends, the ones between scroll just far
+     * enough to show the whole pill with a little breathing room.
+     */
+    private void scrollFilterChipIntoView(final HorizontalScrollView scroll,
+                                          final LinearLayout row,
+                                          final TextView chip, final int index) {
+        if (scroll == null || row == null || chip == null) return;
+        scroll.post(() -> {
+            int viewport = scroll.getWidth()
+                    - scroll.getPaddingLeft()
+                    - scroll.getPaddingRight();
+            int rowWidth = row.getWidth();
+            int max = Math.max(0, rowWidth - viewport);
+            int target;
+            if (index == 0) {
+                target = 0;
+            } else if (index == recFilterChips.size() - 1) {
+                target = max;
+            } else {
+                int margin = dp(14);
+                target = chip.getLeft() - margin;
+                if (chip.getRight() + margin > target + viewport) {
+                    target = chip.getRight() + margin - viewport;
+                }
+                target = Math.max(0, Math.min(max, target));
+            }
+            scroll.smoothScrollTo(target, 0);
+        });
     }
 
     /** Paints the filter pills; the active one is the dark solid capsule. */
@@ -2879,20 +2921,7 @@ public class MainActivity extends Activity {
         showCard(getString(R.string.delete_selected_title, uris.size()),
                 getString(R.string.delete_selected_body),
                 getString(R.string.dialog_delete),
-                () -> {
-                    for (Uri uri : uris) {
-                        try {
-                            getContentResolver().delete(uri, null, null);
-                        } catch (Exception ignored) { }
-                    }
-                    selectedRecordings.clear();
-                    recordingsSelectMode = false;
-                    updateSelectBar();
-                    // The videos are gone, so the list has to be read again and
-                    // drawn from scratch rather than from the cached list.
-                    recordingsSignature = "";
-                    queryRecordings();
-                },
+                () -> deleteVideos(uris, true),
                 getString(R.string.dialog_cancel), null);
     }
 
@@ -3150,7 +3179,7 @@ public class MainActivity extends Activity {
                                         return;
                                     }
                                     boolean deleted = deleteOriginal[0]
-                                            && deleteRecordingFile(item);
+                                            && deleteRecordingFile(item, fileName);
                                     Toast.makeText(MainActivity.this,
                                             getString(deleted
                                                     ? R.string.trim_deleted_original
@@ -3286,13 +3315,31 @@ public class MainActivity extends Activity {
                 android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
     }
 
-    /** Deletes the video a cut came from, once the cut is safely on the card. */
-    private boolean deleteRecordingFile(Recording item) {
+    /**
+     * Deletes the video a cut came from, once the cut is safely on the card.
+     * Media the app cannot remove directly falls back to Android's delete
+     * confirmation; in that case the success toast is shown after approval.
+     */
+    private boolean deleteRecordingFile(Recording item, String newFileName) {
         try {
-            return getContentResolver().delete(item.uri, null, null) > 0;
-        } catch (Exception e) {
-            return false;
+            if (getContentResolver().delete(item.uri, null, null) > 0) return true;
+        } catch (Exception ignored) { }
+        if (!uriExists(item.uri)) return true;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.app.PendingIntent request = MediaStore.createDeleteRequest(
+                        getContentResolver(), java.util.Collections.singletonList(item.uri));
+                pendingDeleteUris.clear();
+                pendingDeleteUris.add(item.uri);
+                pendingDeleteFromSelection = false;
+                pendingDeleteToast = getString(R.string.trim_deleted_original, newFileName);
+                startIntentSenderForResult(request.getIntentSender(),
+                        REQ_DELETE_MEDIA, null, 0, 0, 0);
+                return false;
+            } catch (Exception ignored) { }
         }
+        Toast.makeText(this, R.string.delete_failed, Toast.LENGTH_SHORT).show();
+        return false;
     }
 
     /** The sliders follow the app's colours instead of the system accent. */
@@ -3353,13 +3400,69 @@ public class MainActivity extends Activity {
         showCard(getString(R.string.delete_title),
                 getString(R.string.delete_body, item.displayName()),
                 getString(R.string.dialog_delete),
-                () -> {
-                    try {
-                        getContentResolver().delete(item.uri, null, null);
-                    } catch (Exception ignored) { }
-                    loadRecordings();
-                },
+                () -> deleteVideos(java.util.Collections.singletonList(item.uri), false),
                 getString(R.string.dialog_cancel), null);
+    }
+
+    /**
+     * Deletes videos, using Android's own delete confirmation when MediaStore
+     * will not let the app remove an item directly (Android 11+ media that the
+     * app does not own, or a file the system has not assigned to it).
+     */
+    private void deleteVideos(final List<Uri> uris, final boolean fromSelection) {
+        if (uris == null || uris.isEmpty()) return;
+        final List<Uri> remaining = new ArrayList<>();
+        for (Uri uri : uris) {
+            try {
+                int deleted = getContentResolver().delete(uri, null, null);
+                if (deleted <= 0 && uriExists(uri)) remaining.add(uri);
+            } catch (Exception e) {
+                if (uriExists(uri)) remaining.add(uri);
+            }
+        }
+        if (remaining.isEmpty()) {
+            finishVideoDelete(fromSelection);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.app.PendingIntent request = MediaStore.createDeleteRequest(
+                        getContentResolver(), remaining);
+                pendingDeleteUris.clear();
+                pendingDeleteUris.addAll(remaining);
+                pendingDeleteFromSelection = fromSelection;
+                startIntentSenderForResult(request.getIntentSender(),
+                        REQ_DELETE_MEDIA, null, 0, 0, 0);
+                return;
+            } catch (Exception ignored) { }
+        }
+        loadRecordings();
+        Toast.makeText(this, R.string.delete_failed, Toast.LENGTH_SHORT).show();
+    }
+
+    private boolean uriExists(Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{MediaStore.MediaColumns._ID},
+                    null, null, null);
+            return cursor != null && cursor.moveToFirst();
+        } catch (Exception e) {
+            return true;
+        } finally {
+            try { if (cursor != null) cursor.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    private void finishVideoDelete(boolean fromSelection) {
+        if (fromSelection) {
+            selectedRecordings.clear();
+            recordingsSelectMode = false;
+            updateSelectBar();
+        }
+        // The videos are gone, so the list has to be read again and drawn from
+        // scratch rather than from the cached list.
+        recordingsSignature = "";
+        loadRecordings();
     }
 
     private void playRecording(Recording item) {
@@ -5499,7 +5602,16 @@ public class MainActivity extends Activity {
     }
 
     private boolean force16x9() {
-        return "16:9".equals(aspectRatio);
+        return standardFrameBeta || "16:9".equals(aspectRatio);
+    }
+
+    /**
+     * Resolution the recording will really use. Performance mode keeps the
+     * screen's own size unless the beta standard-frame switch is on, which
+     * honours the picked 4K / 2K / Full HD size instead.
+     */
+    private int shownResWidth() {
+        return perfMode && !standardFrameBeta ? 0 : resWidth;
     }
 
     private String dims(int width) {
@@ -5516,15 +5628,12 @@ public class MainActivity extends Activity {
     }
 
     private String resolutionLabel() {
-        if (perfMode) {
+        int shown = shownResWidth();
+        if (shown <= 0) {
             return getString(force16x9() ? R.string.value_native_16_9 : R.string.value_native,
                     dims(0));
         }
-        if (resWidth <= 0) {
-            return getString(force16x9() ? R.string.value_native_16_9 : R.string.value_native,
-                    dims(0));
-        }
-        return getString(R.string.value_class_size, resolutionClass(resWidth), dims(resWidth));
+        return getString(R.string.value_class_size, resolutionClass(shown), dims(shown));
     }
 
     private boolean hevc() {
@@ -5545,7 +5654,7 @@ public class MainActivity extends Activity {
         // With 16:9 forced the output is the 16:9 frame instead.
         String size = !force16x9() && !perfMode && prefs.getBoolean("regionOn", false)
                 ? getString(R.string.value_region_custom, regionSize()[0], regionSize()[1])
-                : dims(perfMode ? 0 : resWidth);
+                : dims(shownResWidth());
         int effectiveBitrate = perfMode
                 ? Math.min(bitrateMbps, ScreenRecorder.GAMING_MAX_BITRATE_MBPS) : bitrateMbps;
         return size + " · " + effectiveFps() + " fps · "
@@ -5567,8 +5676,9 @@ public class MainActivity extends Activity {
         setValue(codecValueView, codecLabel());
         if (performanceSwitch != null) performanceSwitch.setChecked(perfMode, false);
         if (aspectRatioValueView != null) {
-            setValue(aspectRatioValueView, getString(force16x9()
-                    ? R.string.aspect_16_9 : R.string.aspect_original));
+            setValue(aspectRatioValueView, getString(standardFrameBeta
+                    ? R.string.aspect_standard_stretch
+                    : force16x9() ? R.string.aspect_16_9 : R.string.aspect_original));
         }
         if (countdownValueView != null) {
             setValue(countdownValueView, countdownSec <= 0
@@ -6560,8 +6670,9 @@ public class MainActivity extends Activity {
                             resolutionClass(widths[i]), dims(widths[i]));
         }
         int checked = 0;
+        int shown = shownResWidth();
         for (int i = 0; i < widths.length; i++) {
-            if (widths[i] == resWidth) checked = i;
+            if (widths[i] == shown) checked = i;
         }
         showChoices(getString(R.string.title_resolution), names, checked, which -> {
             resWidth = widths[which];
@@ -6580,7 +6691,16 @@ public class MainActivity extends Activity {
         showChoices(getString(R.string.title_aspect_ratio), names,
                 force16x9() ? 1 : 0, which -> {
                     aspectRatio = values[which];
-                    prefs.edit().putString("aspectRatio", aspectRatio).apply();
+                    // Picking the phone's own shape turns the beta standard
+                    // frame off too, so the row and the recording agree.
+                    if (standardFrameBeta && which == 0) {
+                        standardFrameBeta = false;
+                        if (standardFrameSwitch != null) {
+                            standardFrameSwitch.setChecked(false, true);
+                        }
+                    }
+                    prefs.edit().putString("aspectRatio", aspectRatio)
+                            .putBoolean("standardFrameBeta", standardFrameBeta).apply();
                     updateQualityValues();
                 });
     }
@@ -6924,6 +7044,19 @@ public class MainActivity extends Activity {
         }
         updateQualityValues();
         status(perfMode ? R.string.performance_on : R.string.performance_off, MUTED);
+    }
+
+    /** Beta switch: force a true 16:9 / 9:16 frame at the picked resolution. */
+    private void onStandardFrameSwitch(ShadcnSwitch toggle, boolean on) {
+        if (blockWhileRecording()) {
+            toggle.setChecked(standardFrameBeta, true);
+            return;
+        }
+        standardFrameBeta = on;
+        prefs.edit().putBoolean("standardFrameBeta", standardFrameBeta).apply();
+        updateQualityValues();
+        status(standardFrameBeta ? R.string.standard_frame_on
+                : R.string.standard_frame_off, MUTED);
     }
 
     private void chooseCodec() {
@@ -7330,6 +7463,22 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_DELETE_MEDIA) {
+            boolean fromSelection = pendingDeleteFromSelection;
+            String toast = pendingDeleteToast;
+            pendingDeleteUris.clear();
+            pendingDeleteFromSelection = false;
+            pendingDeleteToast = null;
+            if (resultCode == RESULT_OK) {
+                finishVideoDelete(fromSelection);
+                if (toast != null) {
+                    Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                loadRecordings();
+            }
+            return;
+        }
         if (requestCode == REQ_REGION_OVERLAY) {
             refreshPermissionViews();
             if (pendingRegionPick) {
@@ -7505,7 +7654,12 @@ public class MainActivity extends Activity {
                 }
                 sawRecording = false;
                 stopDetectedAt = 0;
-                showResultDialog(RecorderService.lastUri, RecorderService.lastError);
+                // When the screen-off option is recording again by itself, the
+                // saved dialog would sit on top of the new session; the saved
+                // notification already tells the user the first part is safe.
+                if (!RecorderService.autoResuming) {
+                    showResultDialog(RecorderService.lastUri, RecorderService.lastError);
+                }
             }
             if (RecorderService.lastError != null) {
                 status(RecorderService.lastError, RED);

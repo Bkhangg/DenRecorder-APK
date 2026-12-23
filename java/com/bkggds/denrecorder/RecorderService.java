@@ -124,8 +124,12 @@ public class RecorderService extends Service {
     private boolean screenPaused;
     /** The projection was stopped by the display going dark, not by a failure. */
     private boolean screenOffStop;
+    /** ACTION_SCREEN_OFF arrived during this recording. */
+    private boolean screenWentOff;
     /** The recording is saved and the service waits for the phone to be unlocked. */
     private boolean waitingUnlock;
+    /** The screen-off "record again" flow is taking over after a save. */
+    public static volatile boolean autoResuming;
     /** How long a "record again" stands waiting for the phone to be unlocked. */
     private static final long WAIT_UNLOCK_MS = 30L * 60 * 1000;
     /** A line the saved dialog adds, e.g. that the screen was turned off. */
@@ -422,10 +426,12 @@ public class RecorderService extends Service {
             @Override
             public void onStop() {
                 if (selfStop) return; // we stopped the recording ourselves
-                if (screenOff()) {
-                    // Android ends the projection when the display goes dark.
-                    // What was recorded is fine, so it is saved, not thrown away.
-                    Log.i(TAG, "Projection stopped with the screen off: saving the video");
+                if (finishing) return; // already closing for another reason
+                if (screenOff() || screenPaused || screenWentOff || keyguardLocked()) {
+                    // Android ends the projection when the display goes dark
+                    // or locks. What was recorded is fine, so it is saved, not
+                    // thrown away, even if the display came back meanwhile.
+                    Log.i(TAG, "Projection stopped with the screen off/locked: saving the video");
                     screenOffStop = true;
                     stopRecording(null);
                     return;
@@ -439,8 +445,10 @@ public class RecorderService extends Service {
         lastUri = null;
         lastNote = null;
         screenPaused = false;
+        screenWentOff = false;
         screenOffStop = false;
         waitingUnlock = false;
+        autoResuming = false;
         handler.removeCallbacks(unlockTimeout);
         // Android records the screen as it is: a display that sleeps would only
         // put black frames in the video, and cut the recording short.
@@ -460,9 +468,12 @@ public class RecorderService extends Service {
             int resWidth = prefs.getInt("resWidth", 0);
             int fps = prefs.getInt("fps", 60);
             boolean perfMode = gameMode;
+            boolean standardFrame = prefs.getBoolean("standardFrameBeta", false);
             if (perfMode) {
-                // The game profile always records the native display at 60 fps.
-                resWidth = 0;
+                // The game profile records the native display at 60 fps, unless
+                // the beta standard-frame switch asks for the picked 4K/2K/FHD
+                // size in a true 16:9 / 9:16 frame instead.
+                if (!standardFrame) resWidth = 0;
                 fps = 60;
             }
             int bitrateMbps = prefs.getInt("bitrateMbps", 32);
@@ -475,7 +486,7 @@ public class RecorderService extends Service {
             String codec = prefs.getString("codec", "avc");
             // In performance mode the video never grows past the screen: an
             // upscaled 4K frame costs the GPU the game needs.
-            boolean capToScreen = perfMode;
+            boolean capToScreen = perfMode && !standardFrame;
             // A chosen area is recorded instead of the whole screen.
             float[] region = null;
             if (!perfMode && prefs.getBoolean("regionOn", false)) {
@@ -494,7 +505,9 @@ public class RecorderService extends Service {
                     rotationLocked ? orientation : "auto", capToScreen, selectedRegion);
             final ScreenRecorder active = recorder;
             active.setSampleRate(prefs.getInt("sampleRate", 48000));
-            active.setForce16x9("16:9".equals(prefs.getString("aspectRatio", "original")));
+            active.setForce16x9(standardFrame
+                    || "16:9".equals(prefs.getString("aspectRatio", "original")));
+            active.setStretchFrame(standardFrame);
             Thread initializer = new Thread(() -> {
                 try {
                     // Codec negotiation and AudioRecord setup can be expensive.
@@ -597,6 +610,7 @@ public class RecorderService extends Service {
                 // recording once the phone is back: the saved card says so, and
                 // the service stays on until the phone is unlocked.
                 final boolean resumeWanted = screenOffStop && uri != null && resumeWhenAwake();
+                autoResuming = resumeWanted;
                 lastNote = screenOffStop
                         ? getString(resumeWanted
                                 ? R.string.saved_screen_off_resume : R.string.saved_screen_off)
@@ -626,6 +640,7 @@ public class RecorderService extends Service {
                         if (resumeWanted) {
                             waitForUnlock();
                         } else {
+                            autoResuming = false;
                             try { stopForeground(true); } catch (Exception ignored) { }
                             stopSelf();
                         }
@@ -641,6 +656,17 @@ public class RecorderService extends Service {
             android.os.PowerManager pm =
                     (android.os.PowerManager) getSystemService(POWER_SERVICE);
             return pm != null && !pm.isInteractive();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** True while the lock screen is showing. */
+    private boolean keyguardLocked() {
+        try {
+            android.app.KeyguardManager km =
+                    (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
         } catch (Exception e) {
             return false;
         }
@@ -695,6 +721,12 @@ public class RecorderService extends Service {
         } catch (Exception e) {
             Log.w(TAG, "Could not post the waiting notification", e);
         }
+        // The power button may already be pressed again while the video is
+        // still being closed, so the screen-on broadcast was missed.
+        if (!screenOff() && !keyguardLocked()) {
+            Log.i(TAG, "Screen already back and unlocked: starting a new recording");
+            resumeAfterScreenOff();
+        }
     }
 
     /** The wait is over: the same file list ends here, no new recording. */
@@ -704,6 +736,7 @@ public class RecorderService extends Service {
             if (!waitingUnlock) return;
             Log.i(TAG, "Nobody unlocked the phone: no new recording");
             waitingUnlock = false;
+            autoResuming = false;
             try { stopForeground(true); } catch (Exception ignored) { }
             stopSelf();
         }
@@ -713,16 +746,43 @@ public class RecorderService extends Service {
     private void onUserPresent() {
         if (!waitingUnlock) return;
         Log.i(TAG, "Unlocked: starting a new recording");
+        resumeAfterScreenOff();
+    }
+
+    /**
+     * Opens Android's capture prompt again. The service stays in the foreground
+     * until the activity has been launched, so the background-activity rules
+     * never block the restart, then steps aside for the new session.
+     */
+    private void resumeAfterScreenOff() {
+        if (!waitingUnlock) return;
         waitingUnlock = false;
         handler.removeCallbacks(unlockTimeout);
-        try { stopForeground(true); } catch (Exception ignored) { }
         try {
             startActivity(new Intent(this, CapturePromptActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
             Log.w(TAG, "Could not start the recording again", e);
         }
+        try { stopForeground(true); } catch (Exception ignored) { }
         stopSelf();
+    }
+
+    /** The user backed out of the capture prompt: stop waiting for a restart. */
+    static void cancelWaiting() {
+        autoResuming = false;
+        final RecorderService service = instance;
+        if (service == null || service.handler == null) return;
+        service.handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!service.waitingUnlock) return;
+                service.waitingUnlock = false;
+                service.handler.removeCallbacks(service.unlockTimeout);
+                try { service.stopForeground(true); } catch (Exception ignored) { }
+                service.stopSelf();
+            }
+        });
     }
 
     private Notification buildWaitNotification() {
@@ -750,19 +810,26 @@ public class RecorderService extends Service {
 
     /** The display went dark: hold the video instead of recording black frames. */
     private void onScreenOff() {
+        if (finishing) return;
+        if (isRecording || startPending) screenWentOff = true;
         if (!isRecording || recorder == null || isPaused) return;
         Log.i(TAG, "Screen off: pausing the recording until it is back");
         screenPaused = true;
         pauseRecording();
     }
 
-    /** The display is back: the same file goes on, without the dark stretch. */
+    /** The display is back: the same file goes on, or a new recording starts. */
     private void onScreenOn() {
-        if (!screenPaused) return;
-        screenPaused = false;
-        if (isRecording && isPaused) {
-            Log.i(TAG, "Screen on: resuming the recording");
-            resumeRecording();
+        if (screenPaused) {
+            screenPaused = false;
+            if (isRecording && isPaused) {
+                Log.i(TAG, "Screen on: resuming the recording");
+                resumeRecording();
+            }
+        }
+        if (waitingUnlock && !keyguardLocked()) {
+            Log.i(TAG, "Screen on without a lock screen: starting a new recording");
+            resumeAfterScreenOff();
         }
     }
 
@@ -815,6 +882,7 @@ public class RecorderService extends Service {
         isRecording = false;
         isPaused = false;
         screenPaused = false;
+        screenWentOff = false;
         if (screenReceiverOn) {
             try { unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
             screenReceiverOn = false;

@@ -55,24 +55,43 @@ public class CapturePromptActivity extends Activity {
         promptLaunched = true;
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        Intent capture;
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                capture = manager.createScreenCaptureIntent(
-                        MediaProjectionConfig.createConfigForDefaultDisplay());
-            } catch (Exception e) {
-                capture = manager.createScreenCaptureIntent();
-            }
-        } else {
-            capture = manager.createScreenCaptureIntent();
-        }
+        Intent capture = captureIntentWholeScreenFirst(manager);
         try {
             startActivityForResult(capture, REQ_PROJECTION);
         } catch (Exception e) {
+            RecorderService.cancelWaiting();
             QsTileService.promptFinished();
             finish();
             overridePendingTransition(0, 0);
         }
+    }
+
+    /** Same prompt as the main screen: whole screen selected, single app still offered. */
+    private Intent captureIntentWholeScreenFirst(MediaProjectionManager manager) {
+        if (Build.VERSION.SDK_INT >= 36) {
+            try {
+                Class<?> builderClass = Class.forName(
+                        "android.media.projection.MediaProjectionConfig$Builder");
+                Object builder = builderClass.getConstructor().newInstance();
+                java.lang.reflect.Method enable = builderClass.getMethod(
+                        "setSourceEnabled", int.class, boolean.class);
+                enable.invoke(builder, MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY, true);
+                enable.invoke(builder, MediaProjectionConfig.PROJECTION_SOURCE_APP, true);
+                builderClass.getMethod("setInitiallySelectedSource", int.class)
+                        .invoke(builder, MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY);
+                Object config = builderClass.getMethod("build").invoke(builder);
+                return manager.createScreenCaptureIntent((MediaProjectionConfig) config);
+            } catch (Throwable ignored) {
+                // Fall through to the default prompt.
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                return manager.createScreenCaptureIntent(
+                        MediaProjectionConfig.createConfigForDefaultDisplay());
+            } catch (Exception ignored) { }
+        }
+        return manager.createScreenCaptureIntent();
     }
 
     @Override
@@ -81,6 +100,9 @@ public class CapturePromptActivity extends Activity {
         if (requestCode != REQ_PROJECTION) return;
         QsTileService.promptFinished();
 
+        if (resultCode != RESULT_OK || data == null) {
+            RecorderService.cancelWaiting();
+        }
         if (resultCode == RESULT_OK && data != null) {
             SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
             int audio = prefs.getInt("audio", ScreenRecorder.AUDIO_INTERNAL);

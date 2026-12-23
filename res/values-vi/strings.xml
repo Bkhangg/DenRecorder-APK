@@ -46,11 +46,11 @@
     <string name="title_screen_off">Tắt màn hình khi đang quay</string>
     <string name="screen_off_stop">Dừng và lưu</string>
     <string name="screen_off_resume">Quay tiếp khi mở máy</string>
-    <string name="hint_screen_off">Android dừng quay khi màn hình tắt. “Dừng và lưu” giữ phần đã quay; “Quay tiếp khi mở máy” cũng lưu phần đó rồi tự quay bản mới ngay khi bạn mở khoá máy.</string>
-    <string name="saved_screen_off_resume">Màn hình đã bị tắt, mà Android dừng quay khi màn hình tắt. Phần đã quay vẫn được lưu; mở khoá máy là app tự quay bản mới.</string>
+    <string name="hint_screen_off">Android dừng quay khi màn hình tắt hoặc máy khoá. “Dừng và lưu” giữ phần đã quay; “Quay tiếp khi mở máy” cũng lưu phần đó rồi mở lại hộp thoại quay màn hình của Android ngay khi bạn mở khoá, kể cả khi lỡ bấm nút nguồn rồi bật lại.</string>
+    <string name="saved_screen_off_resume">Màn hình đã bị tắt nên Android dừng quay. Phần đã quay vẫn được lưu; mở khoá máy rồi xác nhận trên hộp thoại của Android để quay tiếp bản mới.</string>
     <string name="notification_resume">Quay tiếp</string>
     <string name="wait_unlock_title">Đã lưu bản ghi</string>
-    <string name="wait_unlock_text">Mở khoá máy là app tự quay bản mới</string>
+    <string name="wait_unlock_text">Mở khoá máy để quay tiếp bản mới</string>
     <string name="shizuku_need_title">Shizuku</string>
     <string name="shizuku_not_installed">Chưa cài</string>
     <string name="shizuku_not_running">Chưa chạy</string>
@@ -333,6 +333,7 @@
     <string name="action_delete">Xóa</string>
     <string name="delete_title">Xóa bản ghi này?</string>
     <string name="delete_body">%1$s sẽ bị xóa khỏi máy và không khôi phục được.</string>
+    <string name="delete_failed">Không thể xóa video</string>
 
     <string name="setup_battery_title">Sử dụng pin</string>
     <string name="setup_battery_body">Đặt mức sử dụng pin thành “Không hạn chế” để việc quay tiếp tục chạy khi ở nền và nút Trung tâm điều khiển mở tức thì.</string>
@@ -385,6 +386,10 @@
     <string name="player_rotate">Xoay màn hình</string>
 
     <string name="section_beta">BẢN BETA</string>
+    <string name="row_standard_frame">Video chuẩn 16:9 / 9:16 (beta)</string>
+    <string name="hint_standard_frame">Quay ở 4K, 2K, Full HD... đúng khung 16:9 (9:16 khi quay dọc) thay vì tỷ lệ màn hình điện thoại, kể cả khi bật chế độ Hiệu năng. Hình được kéo dãn lấp đầy khung, không có viền đen.</string>
+    <string name="standard_frame_on">Đã bật khung chuẩn 16:9 / 9:16</string>
+    <string name="standard_frame_off">Đã tắt khung chuẩn 16:9 / 9:16</string>
     <string name="row_island">Super Island</string>
     <string name="hint_island_beta">Bản beta, chỉ trên máy Xiaomi. Xiaomi cần phê duyệt quyền Thông báo tập trung cho ứng dụng trước khi HyperOS hiện đảo. Shizuku không thể cấp quyền hệ thống mà ROM không nhận diện.</string>
     <string name="island_value_off">Tắt · beta</string>
@@ -464,6 +469,7 @@
     <string name="title_aspect_ratio">Tỷ lệ khung hình</string>
     <string name="aspect_original">Gốc · không viền đen</string>
     <string name="aspect_16_9">Buộc 16:9 · viền đen</string>
+    <string name="aspect_standard_stretch">Chuẩn 16:9 / 9:16 · kéo dãn</string>
     <string name="value_native_16_9">Gốc 16:9 · %1$s</string>
     <string name="row_sample_rate">Tần số lấy mẫu</string>
     <string name="hint_sample_rate">48 kHz là lựa chọn phổ biến cho video. Chọn 44.1 kHz nếu thiết bị hoặc nguồn âm thanh của bạn cần.</string>
