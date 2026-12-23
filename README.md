@@ -25,10 +25,9 @@
 <table>
   <tr>
     <td align="center"><a href="docs/screenshots/home-light.jpg"><img src="docs/screenshots/home-light.jpg" width="165" alt="Home screen (light theme)" /></a></td>
-    <td align="center"><a href="docs/screenshots/recordings.jpg"><img src="docs/screenshots/recordings.jpg" width="165" alt="Recordings, grouped by day" /></a></td>
-    <td align="center"><a href="docs/screenshots/settings-light.jpg"><img src="docs/screenshots/settings-light.jpg" width="165" alt="Settings in tabs (light theme)" /></a></td>
-    <td align="center"><a href="docs/screenshots/settings-dark.jpg"><img src="docs/screenshots/settings-dark.jpg" width="165" alt="Settings in tabs (dark theme)" /></a></td>
-    <td align="center"><a href="docs/screenshots/home-dark.jpg"><img src="docs/screenshots/home-dark.jpg" width="165" alt="Home screen (dark theme)" /></a></td>
+    <td align="center"><a href="docs/screenshots/recordings.jpg"><img src="docs/screenshots/recordings.jpg" width="165" alt="Recordings screen" /></a></td>
+    <td align="center"><a href="docs/screenshots/settings-light.jpg"><img src="docs/screenshots/settings-light.jpg" width="165" alt="Settings, General tab (light theme)" /></a></td>
+    <td align="center"><a href="docs/screenshots/settings-capture.jpg"><img src="docs/screenshots/settings-capture.jpg" width="165" alt="Settings, Capture tab (light theme)" /></a></td>
   </tr>
 </table>
 
