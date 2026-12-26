@@ -37,42 +37,6 @@
 
 DenRecorder is a lightweight, free Android screen recorder and screen capture APK for Android 5.1 (API 22) through Android 17 (API 37). It records the whole screen or a selected area with the device audio, the microphone, both mixed together or no sound, straight from Android's own hardware MediaCodec encoders. It is written in plain Java against the Android framework, so the APK stays small (about 721 KB, including the Shizuku client behind the beta Xiaomi Super Island feature). No root, no ads and no tracking.
 
-### What's new in 1.11.45
-
-- **Clean background apps while recording** — new row **Clean background apps** under Settings → Capture → Game performance. Pick the third-party apps you want out of the way: **Force-stop** (recommended) closes them the moment recording starts, while **Suspend** freezes them and opens them again when you stop. It runs through Shizuku shell access; without Shizuku cleanup is skipped and recording continues as usual, and if frozen apps are left over a warning card helps unlock them (with an ADB fallback command).
-- **Do Not Disturb while recording** — an optional switch that mutes notifications for the duration of the recording and restores your previous DND state when you stop.
-- **Highlight marks** — a small flag on the floating toolbar (and Super Island) pins a mark while recording. In the player, marks show as amber ticks on the slider with previous/next, add-here, rename and delete; the Recordings list shows a mark count and a **Marked** filter.
-- **Record button in the middle** — the bottom navigation is now Recordings | Record | Settings, and the hold-and-slide quick record gesture triggers at half the distance.
-
-### What's new in 1.11.18
-
-- **Swipe between tabs** — the bottom navigation follows your finger: swipe left or right on the pages or directly on the floating bottom bar between Record, Recordings and Settings and the pages slide with the gesture (a tap still switches them too). Hold the bar and the active pill lifts (scale 1.08 with a deeper shadow); drag it and it moves in the same direction as your finger across the tabs with a soft fade and slight stretch, colour crossfade on the icons, a light haptic tick when it reaches another tab, and gentle rubber-banding past the first or last tab. Release and it springs to the nearest tab (response 0.32, damping 0.78) and switches the page. The header keeps a fixed height (so the title stays left-aligned on the Record page without being indented) and pages no longer cascade in vertically, so switching from Record to Recordings no longer pushes the content down or makes lines jump.
-- **Quick record drag fixed** — holding the Record tab and sliding right works again next to the pill drag gesture: once the hold starts, the overlay owns every move and the bottom bar no longer steals the slide. Holding now also pops the Record tab with a spring and the progress card itself springs up with a deeper shadow, leans and lifts with the drag, and pulses when armed.
-- **Permissions badge** — the Permissions row in Settings shows a badge next to the arrow: `3/5` style count while some are missing, and a green **Granted** badge plus green check when all five (battery, Quick Settings tile, microphone, notifications, overlay) are on.
-- **Record one app (Android 14+)** — tapping **Start recording** goes straight to Android's own capture dialog, where both whole screen and single app are offered (no custom scope modal and no separate home button). The app asks the system prompt to start on the whole screen, and single-app sharing is no longer greyed out as unsupported.
-- **Record button transition** — the record button now pops with a springy scale, lifts a little, its icon springs in and the label glides over, two rings burst outward and a light sheen sweeps across with a hint of motion blur. The status box above stays still.
-
-### What's new in 1.11.5
-
-- **Universal APK for 32-bit and 64-bit** — DenRecorder has no native code at all (no `.so` libraries), so the same APK installs on 32-bit phones (`armeabi-v7a`, `x86`) and 64-bit phones (`arm64-v8a`, `x86_64`). There is nothing to pick between "arm64" and "universal" builds: this one file is both.
-- **Supports Android 8 through Android 17** — built and targeted with the Android 17 SDK (API 37); it installs and runs on Android 8 (API 26), 9, 10, 11, 12, 13, 14, 15, 16 and Android 17 (API 37), and still installs on Android 5.1–7.1 (API 22–25).
-- **Flexible build script** — `build.sh` picks the Android 17 platform automatically when it is installed and falls back to API 36 otherwise.
-
-### What's new in 1.11.4
-
-- **Redesigned player** — the in-app player now follows the gallery-player layout: a glass bar at the top (round back button, file name pill and rotate), one glass pill in the middle with previous / play-pause / next (skip ±10 s), and a single progress row at the bottom (current time, slider, total time) with no extra bar. Controls fade away while playing, one tap brings them back, double-tap left/right skips ±10 s and the player stays clear of the status bar.
-- **Zoom the trim preview** — pinch with two fingers (or double-tap) inside the trim preview to zoom up to 4× and drag to pan, on portrait and landscape videos alike; a chip shows the current zoom and resets it with one tap.
-- **New drawing toolbar** — while recording, the floating tools are a compact charcoal glass pill: pen with the current colour as a badge, the shape slot (rectangle ↔ circle), pause, stop, trash, more tools and close. The colour tray folds under a chevron: 10 swatches, a rainbow button with a custom HSV colour picker, and three stroke weights. Picking a colour arms the pen so the very next touch draws.
-- **Hold & slide to quick record** — hold the Record tab and slide to the right to start recording straight away; a progress card shows the gesture and the countdown can be skipped.
-- **Settings in a 2 × 3 tab grid** — General, Capture, Audio, Drawing, Shizuku and About as one equal-width pill grid, with smoother animated switches, a stronger selected tab pill and a tidier About/Updates tab.
-- **Updates** — GitHub releases are checked when the app opens and again every few hours; when Android needs the "install unknown apps" permission the app explains it in its own dialog before opening the download.
-
-### What's new in 1.11.3
-
-- **Instant Stop button** — after you accept Android's screen-capture prompt, the main button switches to **Stop recording** right away (during the countdown and setup too) and the card says **Starting…**; tapping Stop then cancels cleanly without saving an empty clip.
-- **Recorded area fixed** — Game performance no longer blocks area selection silently: tapping **Recorded area** shows a card with **Turn off and choose area**. The area picker now opens reliably as a foreground service, including right after granting overlay permission, and reports an error if it cannot start.
-- **Starting guards** — settings, the Quick Settings capture prompt and auto-start are blocked while a recording is starting or running, so a second session cannot interrupt the first.
-
 ### Features
 
 - **Exact screen size** — a native recording is saved at the real screen resolution (for example 1220 × 2712), not scaled down to the encoder's 16-pixel grid. Optional **16:9 frame** fits the whole screen or a chosen area with black bars, never cropping or stretching.
@@ -191,42 +155,6 @@ DenRecorder quay toàn bộ màn hình (kèm âm thanh thiết bị, micrô, c�
 <p align="center">
   <a href="https://github.com/Bkhangg/DenRecorder-APK/releases/download/v1.11.45/DenRecorder-1.11.45.apk"><img src="https://img.shields.io/badge/Tải%20APK-v1.11.45-ef4444?style=for-the-badge&logo=android&logoColor=white" alt="Tải DenRecorder 1.11.45 APK" /></a>
 </p>
-
-### Có gì mới trong 1.11.45
-
-- **Dọn app nền khi quay** — hàng mới **Dọn app nền khi quay** trong Cài đặt → Ghi hình → Hiệu năng khi chơi game. Chọn các ứng dụng bên thứ ba cần dọn: **Đóng hẳn (Force-stop)** (khuyên dùng) đóng app ngay khi bắt đầu quay, còn **Đóng băng tạm (Suspend)** làm mờ app trong lúc quay rồi tự mở lại khi dừng. Tính năng chạy qua shell Shizuku; khi chưa có Shizuku app sẽ bỏ qua dọn nền và vẫn quay bình thường, nếu còn app bị đóng băng thì thẻ cảnh báo giúp mở khóa (kèm lệnh ADB dự phòng).
-- **Không làm phiền khi quay** — công tắc tuỳ chọn tắt thông báo trong suốt lần quay và trả lại trạng thái Không làm phiền cũ khi dừng.
-- **Gắn mốc highlight** — cờ nhỏ trên thanh nổi (và Super Island) gắn mốc khi đang quay. Trong trình phát, mốc hiện thành vạch hổ phách trên thanh kéo kèm mốc trước/sau, gắn mốc tại đây, đổi tên và xóa; danh sách Bản ghi hiện số mốc và bộ lọc **Có mốc**.
-- **Nút Quay nằm giữa** — thanh điều hướng dưới giờ là Bản ghi | Quay | Cài đặt, và thao tác giữ-kéo quay nhanh chỉ cần kéo ngắn bằng nửa trước đây.
-
-### Có gì mới trong 1.11.18
-
-- **Vuốt chuyển tab** — thanh điều hướng dưới chạy theo ngón tay: vuốt trái/phải ngay trên trang hoặc trực tiếp trên thanh nổi bên dưới giữa Quay, Bản ghi và Cài đặt để các trang trượt mượt theo hướng vuốt (chạm cũng chuyển tab). Giữ thanh thì pill đang chọn nhấc lên (phóng 1.08 kèm bóng đổ sâu hơn); kéo ngang thì pill di chuyển cùng chiều với ngón tay qua các tab, mờ và giãn nhẹ khi di chuyển, icon và chữ chuyển màu mượt, rung nhẹ khi tới tab khác và có rubber-band nhẹ khi kéo quá tab đầu/cuối. Thả tay thì pill snap về tab gần nhất bằng lò xo (response 0.32, damping 0.78) và chuyển trang. Thanh tiêu đề giữ chiều cao cố định (chữ DenRecorder không bị thụt vào trong ở trang Quay) và các trang không còn hiện theo hiệu ứng trượt dọc, nên chuyển từ Quay sang Bản ghi không còn bị thụt xuống hay dựt dòng.
-- **Sửa kéo quay nhanh** — giữ tab Quay rồi kéo sang phải hoạt động lại bình thường bên cạnh thao tác kéo pill: khi đã nhấn giữ, overlay nhận toàn bộ thao tác kéo và thanh dưới không cướp cử chỉ nữa. Lúc giữ, tab Quay cũng nảy lên đàn hồi và thẻ tiến trình bung lên kèm bóng sâu hơn, nghiêng và nhấc theo tay kéo rồi nảy nhẹ khi sẵn sàng thả.
-- **Badge quyền** — hàng Quyền trong Cài đặt hiện badge ngay trước mũi tên: dạng `3/5` khi còn thiếu quyền, và badge xanh **Đã cấp** cùng dấu tích xanh khi đủ cả năm quyền (pin, Trung tâm điều khiển, micrô, thông báo, lớp phủ).
-- **Quay một ứng dụng (Android 14+)** — bấm **Bắt đầu quay** mở thẳng hộp thoại quay màn hình của Android, nơi có cả tuỳ chọn toàn màn hình và một ứng dụng (không còn modal chọn phạm vi riêng hay nút riêng ở màn hình chính). Ứng dụng gửi yêu cầu để hộp thoại hệ thống mở sẵn ở toàn màn hình, và quay một ứng dụng không còn bị mờ “không được hỗ trợ”.
-- **Hiệu ứng nút quay** — nút quay nảy đàn hồi, nhấc nhẹ lên, icon bung ra và chữ trượt vào, hai vòng sáng loé lan ra cùng một vệt sáng lướt qua kèm chút motion blur. Ô trạng thái bên trên giữ nguyên.
-
-### Có gì mới trong 1.11.5
-
-- **APK universal cho 32-bit và 64-bit** — DenRecorder không dùng mã native nào (không có thư viện `.so`), nên cùng một file APK cài được trên máy 32-bit (`armeabi-v7a`, `x86`) lẫn 64-bit (`arm64-v8a`, `x86_64`). Không cần phân biệt bản "arm64" với bản "universal": file này là cả hai.
-- **Hỗ trợ Android 8 đến Android 17** — build và target bằng SDK Android 17 (API 37); cài và chạy trên Android 8 (API 26), 9, 10, 11, 12, 13, 14, 15, 16 và Android 17 (API 37), vẫn cài được trên Android 5.1–7.1 (API 22–25).
-- **Bộ build linh hoạt** — `build.sh` tự chọn nền tảng Android 17 khi máy đã cài SDK, nếu không có thì dùng API 36.
-
-### Có gì mới trong 1.11.4
-
-- **Trình phát thiết kế lại** — trình phát trong app theo bố cục kiểu thư viện ảnh: thanh kính trên cùng (nút quay lại tròn, pill tên file và nút xoay), một pill kính ở giữa gồm lùi / phát-tạm dừng / tiến (nhảy ±10 giây), và đúng một hàng tiến trình ở dưới (thời gian hiện tại, thanh kéo, tổng thời gian), không còn thanh thứ hai. Điều khiển tự ẩn khi đang phát, chạm một lần để hiện lại, nhấn đúp bên trái/phải để lùi/tiến 10 giây, thanh trên né hẳn thanh trạng thái.
-- **Thu phóng khung cắt** — chụm hai ngón (hoặc nhấn đúp) ngay trong khung xem trước khi cắt để phóng to tới 4× và kéo để di chuyển, dùng được cho cả video dọc lẫn ngang; chip nhỏ hiện mức zoom và chạm để đặt lại.
-- **Thanh vẽ mới** — khi đang quay, thanh công cụ nổi là một pill kính than đậm gọn gàng: bút kèm chấm màu đang chọn, ô hình (chữ nhật ↔ tròn), tạm dừng, dừng, thùng rác, thêm công cụ và đóng. Khay màu gập gọn dưới mũi tên: 10 chấm màu, nút cầu vồng mở bảng chọn màu HSV tuỳ ý và 3 cỡ nét. Chọn màu xong là bút tự bật, chạm màn hình vẽ được ngay.
-- **Giữ và kéo để quay nhanh** — giữ tab Quay rồi kéo sang phải để bắt đầu quay ngay; thẻ tiến trình hiện thao tác và có thể bỏ qua đếm ngược.
-- **Cài đặt dạng lưới tab 2 × 3** — Chung, Chất lượng, Âm thanh, Vẽ, Shizuku và Thông tin thành lưới pill cùng bề rộng, công tắc chuyển động mượt hơn, pill tab đang chọn rõ hơn và tab Thông tin/Cập nhật gọn gàng hơn.
-- **Cập nhật** — bản release GitHub được kiểm tra khi mở app và định kỳ mỗi vài giờ; khi Android cần quyền "cài ứng dụng không rõ nguồn gốc", app giải thích ngay trong hộp thoại của mình trước khi mở trang tải.
-
-### Có gì mới trong 1.11.3
-
-- **Nút Dừng ngay lập tức** — sau khi đồng ý hộp thoại quay màn hình của Android, nút chính đổi ngay sang **Dừng quay** (kể cả lúc đếm ngược và chuẩn bị) và thẻ hiện **Đang bắt đầu…**; bấm Dừng lúc đó sẽ huỷ gọn, không lưu video rỗng.
-- **Sửa vùng quay** — bật Ưu tiên game không còn chặn chọn vùng một cách im lặng: chạm **Vùng quay** sẽ hiện thẻ **Tắt và chọn vùng**. Khung chọn vùng giờ mở chắc chắn dưới dạng foreground service, kể cả ngay sau khi cấp quyền hiển thị trên ứng dụng khác, và báo lỗi nếu không mở được.
-- **Chặn thao tác khi đang bắt đầu** — cài đặt, hộp thoại quay nhanh và tự động bắt đầu bị chặn trong lúc đang bắt đầu hoặc đang quay để phiên thứ hai không cắt ngang phiên đầu.
 
 ### Tính năng
 
