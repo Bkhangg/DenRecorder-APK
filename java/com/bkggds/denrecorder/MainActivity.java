@@ -69,8 +69,12 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -237,8 +241,16 @@ public class MainActivity extends Activity {
     private TextView storageValueView;
     private TextView orientationValueView;
     private ShadcnSwitch drawSwitch;
+    private ShadcnSwitch markerSwitch;
     private TextView drawNeedHint;
     private ShadcnSwitch performanceSwitch;
+    private ShadcnSwitch cleanBgSwitch;
+    private ShadcnSwitch autoDndSwitch;
+    private TextView cleanModeValueView;
+    private TextView cleanAppsValueView;
+    private LinearLayout cleanSubGroup;
+    private final List<CleanWarning> cleanWarnings = new ArrayList<>();
+    private static final int AMBER = 0xFFF59E0B;
     private View recordingDot;
     private ValueAnimator dotAnimator;
     /** Record page header actions: the status pill and info button. */
@@ -284,6 +296,8 @@ public class MainActivity extends Activity {
             new java.util.LinkedHashSet<>();
     /** MediaStore items waiting for Android's delete confirmation. */
     private final List<Uri> pendingDeleteUris = new ArrayList<>();
+    /** Marker keys whose videos wait for Android's delete confirmation. */
+    private final List<String> pendingDeleteKeys = new ArrayList<>();
     private boolean pendingDeleteFromSelection;
     private String pendingDeleteToast;
     private TextView selectButton;
@@ -348,6 +362,7 @@ public class MainActivity extends Activity {
     private boolean drawOverlay = true;
     private int drawSize = 1;
     private boolean drawAutoHide;
+    private boolean markerButton = true;
     /** Interface scale: all spacing and text sizes use this percentage. */
     private int uiScalePercent = 100;
     private float uiScale = 1f;
@@ -559,6 +574,7 @@ public class MainActivity extends Activity {
         drawOverlay = prefs.getBoolean("drawOverlay", true);
         drawSize = prefs.getInt("drawSize", 1);
         drawAutoHide = prefs.getBoolean("drawAutoHide", false);
+        markerButton = prefs.getBoolean("markerButton", true);
         screenOffAction = prefs.getString("screenOffAction", "stop");
         // Recent/all tabs and the "All videos" filter control were removed;
         // discard an old filter preference so upgrades always show the full list.
@@ -566,6 +582,10 @@ public class MainActivity extends Activity {
         recSort = prefs.getInt("recSort", 0);
         handler = new Handler(Looper.getMainLooper());
         buildUi();
+        GameCleaner.setStateListener(this::onCleanerStateChanged);
+        GameCleaner.recoverOnStartupAsync(this, () -> {
+            if (!isFinishing()) refreshCleanupUi();
+        });
         boolean openSettings = prefs.getBoolean("openSettingsNext", false);
         if (openSettings) prefs.edit().putBoolean("openSettingsNext", false).apply();
         showScreen(openSettings ? 1 : 0);
@@ -633,6 +653,11 @@ public class MainActivity extends Activity {
         updateBatteryValue();
         updateShizukuValue();
         updateAccessValues();
+        refreshCleanupUi();
+        // Pending suspended apps can be unlocked as soon as Shizuku returns.
+        GameCleaner.recoverOnStartupAsync(this, () -> {
+            if (!isFinishing()) refreshCleanupUi();
+        });
         // Keep the phone's own rotation at hand, so a game that turns the
         // screen sideways can be undone when the recording ends.
         RotationLock.rememberUserLock(this);
@@ -665,6 +690,13 @@ public class MainActivity extends Activity {
         // A recording that went on while another app was in front: bring the
         // pulsing dot back now that this screen is the one in front again.
         if (uiRecording && RecorderService.isRecording) startDotAnimation();
+        // Markers can be added, renamed or removed in the player, so the list
+        // reads again when the app comes back to the front.
+        if (recordingsLoaded && recordingsPageList != null) {
+            recordingsSignature = "";
+            recordingsRedraw = true;
+            queryRecordings();
+        }
     }
 
     @Override
@@ -713,6 +745,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(updateCheckLoop);
         dismissQuickGesture();
         ShizukuBridge.removePermissionListener(shizukuPermissionListener);
+        GameCleaner.setStateListener(null);
         try { thumbPool.shutdownNow(); } catch (Exception ignored) { }
         super.onDestroy();
     }
@@ -986,17 +1019,17 @@ public class MainActivity extends Activity {
         nav.setTranslationZ(dp(24));
         navBar.addView(nav, new FrameLayout.LayoutParams(MATCH, WRAP));
 
-        navRecord = navItem(R.drawable.ic_record, getString(R.string.nav_record));
-        navRecordIcon = (ImageView) navRecord.getChildAt(0);
-        navRecordLabel = (TextView) navRecord.getChildAt(1);
-        navRecord.setOnClickListener(v -> showScreen(0));
-        nav.addView(navRecord, new LinearLayout.LayoutParams(0, dp(56), 1f));
-
         navRecordings = navItem(R.drawable.ic_video_folder, getString(R.string.nav_recordings));
         navRecordingsIcon = (ImageView) navRecordings.getChildAt(0);
         navRecordingsLabel = (TextView) navRecordings.getChildAt(1);
         navRecordings.setOnClickListener(v -> showScreen(2));
         nav.addView(navRecordings, new LinearLayout.LayoutParams(0, dp(56), 1f));
+
+        navRecord = navItem(R.drawable.ic_record, getString(R.string.nav_record));
+        navRecordIcon = (ImageView) navRecord.getChildAt(0);
+        navRecordLabel = (TextView) navRecord.getChildAt(1);
+        navRecord.setOnClickListener(v -> showScreen(0));
+        nav.addView(navRecord, new LinearLayout.LayoutParams(0, dp(56), 1f));
 
         navSettings = navItem(R.drawable.ic_settings, getString(R.string.nav_settings));
         navSettingsIcon = (ImageView) navSettings.getChildAt(0);
@@ -1666,6 +1699,7 @@ public class MainActivity extends Activity {
         // countdown that runs right before recording starts.
         LinearLayout qualityCard = settingsSection(list, R.string.tab_capture,
                 R.string.group_frame);
+        final LinearLayout captureHost = settingsGroupHost;
         resolutionValueView = addRow(qualityCard, R.drawable.ic_frame, R.string.row_resolution,
                 "", true, this::chooseResolution);
         divider(qualityCard);
@@ -1688,12 +1722,42 @@ public class MainActivity extends Activity {
         divider(encodeCard);
         performanceSwitch = addSwitchRow(encodeCard, R.drawable.ic_gamepad,
                 R.string.row_performance, perfMode, this::onPerformanceSwitch);
+
+        // Background-app cleaner lives directly under Game performance; when
+        // the main switch is off the whole indented group folds away.
+        cleanSubGroup = new LinearLayout(this);
+        cleanSubGroup.setOrientation(LinearLayout.VERTICAL);
+        cleanSubGroup.setPadding(dp(12), 0, 0, 0);
+        encodeCard.addView(cleanSubGroup, lp(MATCH, WRAP, 0, 0, 0, 0));
+        divider(cleanSubGroup);
+        cleanBgSwitch = addSwitchRow(cleanSubGroup, R.drawable.ic_trash,
+                R.string.row_clean_bg, GameCleaner.isCleanEnabled(this),
+                this::onCleanBgSwitch);
+        divider(cleanSubGroup);
+        cleanModeValueView = addRow(cleanSubGroup, R.drawable.ic_power,
+                R.string.row_clean_mode, "", true, this::chooseCleanMode);
+        divider(cleanSubGroup);
+        cleanAppsValueView = addRow(cleanSubGroup, R.drawable.ic_folder,
+                R.string.row_clean_apps, "", true, this::openCleanAppPicker);
+        divider(cleanSubGroup);
+        autoDndSwitch = addSwitchRow(cleanSubGroup, R.drawable.ic_eye_off,
+                R.string.row_auto_dnd, GameCleaner.isAutoDnd(this),
+                this::onAutoDndSwitch);
+        LinearLayout perfWarning = createCleanWarningCard();
+        cleanSubGroup.addView(perfWarning, lp(MATCH, WRAP, 0, 10, 0, 12));
+        cleanSubGroup.setVisibility(perfMode ? View.VISIBLE : View.GONE);
         addHint(encodeCard, R.string.hint_performance);
 
         LinearLayout beforeCard = settingsGroup(R.string.group_before);
         countdownValueView = addRow(beforeCard, R.drawable.ic_timer,
                 R.string.row_countdown, "", true, this::chooseCountdown);
         addHint(beforeCard, R.string.hint_countdown);
+
+        // Startup recovery warning sits at the very top of the Ghi hình tab.
+        if (captureHost != null) {
+            LinearLayout captureWarning = createCleanWarningCard();
+            captureHost.addView(captureWarning, 0, lp(MATCH, WRAP, 0, 10, 0, 2));
+        }
 
         LinearLayout audioCard = settingsSection(list, R.string.tab_audio,
                 R.string.group_audio);
@@ -1722,12 +1786,21 @@ public class MainActivity extends Activity {
         drawModeValueView = addRow(drawCard, R.drawable.ic_eye_off, R.string.row_draw_mode,
                 "", true, this::chooseDrawMode);
         addHint(drawCard, R.string.hint_draw_mode);
+        divider(drawCard);
+        markerSwitch = addSwitchRow(drawCard, R.drawable.ic_flag,
+                R.string.row_marker_button, markerButton, this::onMarkerSwitch);
+        addHint(drawCard, R.string.hint_marker_button);
 
         // Everything that goes through Shizuku lives in one tab as well.
         LinearLayout shizukuCard = settingsSection(list, R.string.tab_shizuku,
                 R.string.group_shizuku_service);
+        final LinearLayout shizukuHost = settingsGroupHost;
         shizukuValueView = addStatusRow(shizukuCard, R.drawable.ic_terminal,
                 R.string.row_shizuku, this::openShizukuStatus);
+        if (shizukuHost != null) {
+            LinearLayout shizukuWarning = createCleanWarningCard();
+            shizukuHost.addView(shizukuWarning, 0, lp(MATCH, WRAP, 0, 10, 0, 2));
+        }
         // Super Island is a Xiaomi feature, so the rows only exist there.
         if (Island.isXiaomi()) {
             LinearLayout islandCard = settingsGroup(R.string.group_island);
@@ -1766,6 +1839,7 @@ public class MainActivity extends Activity {
         addRow(aboutCard, R.drawable.ic_info, R.string.row_credit,
                 getString(R.string.value_credit), false, null);
 
+        refreshCleanupUi();
         selectSettingsTab(0);
     }
 
@@ -2189,7 +2263,7 @@ public class MainActivity extends Activity {
         list.addView(filterScroll, lp(MATCH, WRAP, 0, 10, 0, 0));
 
         recFilterChips.clear();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             final int which = i;
             TextView chip = label("", 12, MUTED, false);
             chip.setGravity(Gravity.CENTER);
@@ -2274,7 +2348,8 @@ public class MainActivity extends Activity {
                 getString(R.string.filter_today),
                 getString(R.string.filter_landscape),
                 getString(R.string.filter_portrait),
-                getString(R.string.filter_short)
+                getString(R.string.filter_short),
+                getString(R.string.filter_marked)
         };
         for (int i = 0; i < recFilterChips.size(); i++) {
             TextView chip = recFilterChips.get(i);
@@ -2372,6 +2447,7 @@ public class MainActivity extends Activity {
             case 2: return item.width > 0 && item.height > 0 && item.width > item.height;
             case 3: return item.width > 0 && item.height > 0 && item.height > item.width;
             case 4: return item.duration > 0 && item.duration <= 30000L;
+            case 5: return Highlights.hasMarkers(this, item.name);
             default: return true;
         }
     }
@@ -2451,12 +2527,13 @@ public class MainActivity extends Activity {
     }
 
     /** What a row shows, so an unchanged read does not touch the views at all. */
-    private static String signatureOf(List<Recording> items) {
+    private String signatureOf(List<Recording> items) {
         StringBuilder out = new StringBuilder(items.size() * 48);
         for (Recording item : items) {
             out.append(item.name).append('|').append(item.size).append('|')
                     .append(item.duration).append('|').append(item.added).append('|')
-                    .append(item.width).append('x').append(item.height).append(';');
+                    .append(item.width).append('x').append(item.height).append('|')
+                    .append(Highlights.count(this, item.name)).append(';');
         }
         return out.toString();
     }
@@ -2692,6 +2769,26 @@ public class MainActivity extends Activity {
         fileName.setMaxLines(1);
         fileName.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         texts.addView(fileName, lp(MATCH, WRAP, 0, 2, 0, 0));
+
+        // Compact pill with the flag and how many highlight markers the video has.
+        int markerCount = Highlights.count(this, item.name);
+        if (markerCount > 0) {
+            TextView markBadge = label(
+                    getString(R.string.marker_badge_count, markerCount), 11, 0xFF92400E, true);
+            markBadge.setFontFeatureSettings("tnum");
+            markBadge.setGravity(Gravity.CENTER_VERTICAL);
+            markBadge.setBackground(round(0xFFFEF3C7, 10, 0xFFFDE68A));
+            markBadge.setPadding(dp(7), dp(2), dp(8), dp(2));
+            android.graphics.drawable.Drawable flag =
+                    getResources().getDrawable(R.drawable.ic_flag, getTheme()).mutate();
+            flag.setColorFilter(0xFFD97706, android.graphics.PorterDuff.Mode.SRC_IN);
+            flag.setBounds(0, 0, dp(11), dp(11));
+            markBadge.setCompoundDrawables(flag, null, null, null);
+            markBadge.setCompoundDrawablePadding(dp(4));
+            LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+            badgeParams.setMargins(0, dp(5), 0, 0);
+            texts.addView(markBadge, badgeParams);
+        }
 
         // Where the video lives, but only when it is not the folder new
         // recordings go to: repeating that on every row is just noise.
@@ -3322,15 +3419,23 @@ public class MainActivity extends Activity {
      */
     private boolean deleteRecordingFile(Recording item, String newFileName) {
         try {
-            if (getContentResolver().delete(item.uri, null, null) > 0) return true;
+            if (getContentResolver().delete(item.uri, null, null) > 0) {
+                Highlights.delete(this, item.name);
+                return true;
+            }
         } catch (Exception ignored) { }
-        if (!uriExists(item.uri)) return true;
+        if (!uriExists(item.uri)) {
+            Highlights.delete(this, item.name);
+            return true;
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             try {
                 android.app.PendingIntent request = MediaStore.createDeleteRequest(
                         getContentResolver(), java.util.Collections.singletonList(item.uri));
                 pendingDeleteUris.clear();
                 pendingDeleteUris.add(item.uri);
+                pendingDeleteKeys.clear();
+                pendingDeleteKeys.add(item.name);
                 pendingDeleteFromSelection = false;
                 pendingDeleteToast = getString(R.string.trim_deleted_original, newFileName);
                 startIntentSenderForResult(request.getIntentSender(),
@@ -3388,6 +3493,8 @@ public class MainActivity extends Activity {
                     if (!ok) {
                         Toast.makeText(this, R.string.rename_failed, Toast.LENGTH_SHORT).show();
                     } else {
+                        // The markers follow the file to its new name.
+                        Highlights.rename(this, item.name, fileName);
                         Toast.makeText(this, R.string.rename_done, Toast.LENGTH_SHORT).show();
                     }
                     loadRecordings();
@@ -3412,14 +3519,24 @@ public class MainActivity extends Activity {
     private void deleteVideos(final List<Uri> uris, final boolean fromSelection) {
         if (uris == null || uris.isEmpty()) return;
         final List<Uri> remaining = new ArrayList<>();
+        final List<String> removedKeys = new ArrayList<>();
         for (Uri uri : uris) {
+            String key = Highlights.resolveKey(this, uri);
+            boolean gone = false;
             try {
                 int deleted = getContentResolver().delete(uri, null, null);
-                if (deleted <= 0 && uriExists(uri)) remaining.add(uri);
+                if (deleted > 0) gone = true;
+                else if (!uriExists(uri)) gone = true;
             } catch (Exception e) {
-                if (uriExists(uri)) remaining.add(uri);
+                if (!uriExists(uri)) gone = true;
+            }
+            if (gone) {
+                if (key != null && !key.isEmpty()) removedKeys.add(key);
+            } else {
+                remaining.add(uri);
             }
         }
+        if (!removedKeys.isEmpty()) Highlights.deleteMany(this, removedKeys);
         if (remaining.isEmpty()) {
             finishVideoDelete(fromSelection);
             return;
@@ -3430,6 +3547,11 @@ public class MainActivity extends Activity {
                         getContentResolver(), remaining);
                 pendingDeleteUris.clear();
                 pendingDeleteUris.addAll(remaining);
+                pendingDeleteKeys.clear();
+                for (Uri uri : remaining) {
+                    String key = Highlights.resolveKey(this, uri);
+                    if (key != null && !key.isEmpty()) pendingDeleteKeys.add(key);
+                }
                 pendingDeleteFromSelection = fromSelection;
                 startIntentSenderForResult(request.getIntentSender(),
                         REQ_DELETE_MEDIA, null, 0, 0, 0);
@@ -3755,6 +3877,7 @@ public class MainActivity extends Activity {
             updateDrawModeValue();
             updateScreenOffValue();
             updateAccessValues();
+            refreshCleanupUi();
         } else if (index == 0) {
             updateHomeUi();
         } else if (index == 2) {
@@ -3771,17 +3894,17 @@ public class MainActivity extends Activity {
         return index == 0 ? homeScroll : index == 1 ? settingsScroll : recordingsScroll;
     }
 
-    /** Nav bar order left to right: Record, Recordings, Settings. */
+    /** Nav bar order left to right: Recordings, Record, Settings. */
     private int slotForScreen(int index) {
-        return index == 0 ? 0 : index == 2 ? 1 : 2;
+        return index == 2 ? 0 : index == 0 ? 1 : 2;
     }
 
     private int screenForSlot(int slot) {
-        return slot == 0 ? 0 : slot == 1 ? 2 : 1;
+        return slot == 0 ? 2 : slot == 1 ? 0 : 1;
     }
 
     private View navItemForSlot(int slot) {
-        return slot == 0 ? navRecord : slot == 1 ? navRecordings : navSettings;
+        return slot == 0 ? navRecordings : slot == 1 ? navRecord : navSettings;
     }
 
     private void showOnlyScreenView(int index) {
@@ -4611,7 +4734,8 @@ public class MainActivity extends Activity {
     private void setupQuickRecordGesture() {
         if (navRecord == null) return;
         final int touchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
-        final float threshold = Math.max(dp(96), dp(132));
+        // Half the old drag: a short slide right is enough to arm quick record.
+        final float threshold = Math.max(dp(48), dp(66));
         navRecord.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN: {
@@ -5675,6 +5799,7 @@ public class MainActivity extends Activity {
         setValue(fpsValueView, getString(R.string.value_fps, effectiveFps()));
         setValue(codecValueView, codecLabel());
         if (performanceSwitch != null) performanceSwitch.setChecked(perfMode, false);
+        syncCleanSubVisibility();
         if (aspectRatioValueView != null) {
             setValue(aspectRatioValueView, getString(standardFrameBeta
                     ? R.string.aspect_standard_stretch
@@ -5993,6 +6118,11 @@ public class MainActivity extends Activity {
             updateShizukuValue();
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, R.string.shizuku_granted_toast, Toast.LENGTH_SHORT).show();
+                refreshCleanupUi();
+                // Permission may have just unlocked pending suspended apps.
+                GameCleaner.recoverOnStartupAsync(this, () -> {
+                    if (!isFinishing()) refreshCleanupUi();
+                });
                 return;
             }
             if (!ShizukuBridge.running()) {
@@ -6977,8 +7107,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void onMarkerSwitch(ShadcnSwitch toggle, boolean on) {
+        markerButton = on;
+        prefs.edit().putBoolean("markerButton", markerButton).apply();
+        // The running recording updates its island, notification and toolbar
+        // flag straight away; the next recording reads the same preference.
+        DrawOverlayService.refreshControls(this);
+    }
+
     private void updateDrawValue() {
         if (drawSwitch != null) drawSwitch.setChecked(drawOverlay, false);
+        if (markerSwitch != null) markerSwitch.setChecked(markerButton, false);
         if (drawNeedHint != null) {
             boolean need = drawOverlay && !DrawOverlayService.canDraw(this);
             drawNeedHint.setVisibility(need ? View.VISIBLE : View.GONE);
@@ -7042,8 +7181,650 @@ public class MainActivity extends Activity {
             DrawOverlayService.stop(this);
             RegionPickerService.stop(this);
         }
+        updateCleanSubVisibility(true);
         updateQualityValues();
         status(perfMode ? R.string.performance_on : R.string.performance_off, MUTED);
+    }
+
+    // ---------- Background-app cleaner ----------
+
+    private boolean cleanAnimating;
+
+    /** Syncs the child group state when performance mode changes elsewhere. */
+    private void syncCleanSubVisibility() {
+        if (cleanSubGroup == null || cleanAnimating) return;
+        cleanSubGroup.setVisibility(perfMode ? View.VISIBLE : View.GONE);
+        cleanSubGroup.setAlpha(1f);
+        cleanSubGroup.setEnabled(perfMode);
+    }
+
+    /** Folds the indented cleaner rows away smoothly when performance is off. */
+    private void updateCleanSubVisibility(boolean animate) {
+        if (cleanSubGroup == null) return;
+        cleanSubGroup.animate().cancel();
+        final int want = perfMode ? View.VISIBLE : View.GONE;
+        if (!animate) {
+            cleanAnimating = false;
+            cleanSubGroup.setVisibility(want);
+            cleanSubGroup.setAlpha(perfMode ? 1f : 0.45f);
+            cleanSubGroup.setEnabled(perfMode);
+            return;
+        }
+        if (cleanSubGroup.getVisibility() == want) {
+            cleanSubGroup.setAlpha(1f);
+            cleanSubGroup.setEnabled(perfMode);
+            return;
+        }
+        cleanAnimating = true;
+        if (perfMode) {
+            cleanSubGroup.setVisibility(View.VISIBLE);
+            cleanSubGroup.setEnabled(true);
+            cleanSubGroup.setAlpha(0f);
+            cleanSubGroup.animate().alpha(1f).setDuration(180).withEndAction(() -> {
+                cleanAnimating = false;
+                cleanSubGroup.setAlpha(1f);
+            }).start();
+        } else {
+            cleanSubGroup.setEnabled(false);
+            cleanSubGroup.animate().alpha(0.45f).setDuration(130).withEndAction(() -> {
+                if (!perfMode && cleanSubGroup != null) {
+                    cleanSubGroup.setVisibility(View.GONE);
+                    cleanSubGroup.setAlpha(1f);
+                }
+                cleanAnimating = false;
+            }).start();
+        }
+    }
+
+    private void onCleanBgSwitch(ShadcnSwitch toggle, boolean on) {
+        if (blockWhileRecording()) {
+            toggle.setChecked(GameCleaner.isCleanEnabled(this), true);
+            return;
+        }
+        if (on && GameCleaner.selectedPackages(this).isEmpty()) {
+            // Default off until apps are picked: open the picker right away.
+            toggle.setChecked(false, true);
+            openCleanAppPicker();
+            return;
+        }
+        GameCleaner.setCleanEnabled(this, on);
+        refreshCleanupUi();
+    }
+
+    private void onAutoDndSwitch(ShadcnSwitch toggle, boolean on) {
+        if (blockWhileRecording()) {
+            toggle.setChecked(GameCleaner.isAutoDnd(this), true);
+            return;
+        }
+        GameCleaner.setAutoDnd(this, on);
+    }
+
+    private void chooseCleanMode() {
+        showCleanModeSheet();
+    }
+
+    private void onCleanerStateChanged() {
+        if (!isFinishing()) refreshCleanupUi();
+    }
+
+    /** Repaints every cleaner row and warning card from durable state. */
+    private void refreshCleanupUi() {
+        if (cleanModeValueView != null) {
+            setValue(cleanModeValueView, getString(
+                    GameCleaner.MODE_SUSPEND.equals(GameCleaner.cleanMode(this))
+                            ? R.string.clean_mode_suspend_value
+                            : R.string.clean_mode_force_value));
+        }
+        int selectedCount = GameCleaner.selectedPackages(this).size();
+        if (cleanAppsValueView != null) {
+            setValue(cleanAppsValueView, selectedCount > 0
+                    ? getString(R.string.clean_apps_selected, selectedCount)
+                    : getString(R.string.clean_apps_none));
+        }
+        if (cleanBgSwitch != null) {
+            cleanBgSwitch.setChecked(GameCleaner.isCleanEnabled(this) && selectedCount > 0, false);
+        }
+        if (autoDndSwitch != null) {
+            autoDndSwitch.setChecked(GameCleaner.isAutoDnd(this), false);
+        }
+        updateCleanWarnings();
+    }
+
+    private void updateCleanWarnings() {
+        int pending = GameCleaner.suspendedPackages(this).size();
+        boolean ready = ShizukuBridge.canRunShell();
+        for (CleanWarning warning : cleanWarnings) {
+            if (warning == null || warning.card == null) continue;
+            if (pending <= 0) {
+                warning.card.setVisibility(View.GONE);
+                continue;
+            }
+            warning.card.setVisibility(View.VISIBLE);
+            warning.message.setText(getString(ready
+                    ? R.string.cleaner_pending_warning_ready
+                    : R.string.cleaner_pending_warning, pending));
+            warning.adb.setVisibility(ready ? View.GONE : View.VISIBLE);
+            warning.adb.setText(getString(R.string.cleaner_pending_adb_hint,
+                    getString(R.string.cleaner_adb_command_hint)));
+            warning.button.setText(ready
+                    ? getString(R.string.cleaner_unlock_button, pending)
+                    : getString(R.string.cleaner_try_unlock));
+        }
+    }
+
+    private static final class CleanWarning {
+        LinearLayout card;
+        TextView message;
+        TextView adb;
+        Button button;
+    }
+
+    /** Amber warning card shown at the top of Ghi hình/Shizuku and under the switch. */
+    private LinearLayout createCleanWarningCard() {
+        final CleanWarning warning = new CleanWarning();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(round(0x22F59E0B, 14, 0x66F59E0B));
+        card.setVisibility(View.GONE);
+        warning.card = card;
+
+        TextView message = label("", 13, AMBER, true);
+        message.setLineSpacing(dp(2), 1f);
+        card.addView(message, lp(MATCH, WRAP, 0, 0, 0, 0));
+        warning.message = message;
+
+        TextView adb = label("", 11, MUTED, false);
+        adb.setSingleLine(true);
+        adb.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        adb.setPadding(0, dp(5), 0, 0);
+        adb.setVisibility(View.GONE);
+        card.addView(adb, lp(MATCH, WRAP, 0, 0, 0, 0));
+        warning.adb = adb;
+
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13));
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setStateListAnimator(null);
+        button.setBackground(round(AMBER, 10, 0));
+        button.setTextColor(Color.parseColor("#18181B"));
+        button.setOnClickListener(v -> onUnlockPendingClick());
+        card.addView(button, lp(MATCH, dp(38), 0, 10, 0, 0));
+        warning.button = button;
+
+        cleanWarnings.add(warning);
+        return card;
+    }
+
+    private void onUnlockPendingClick() {
+        int pending = GameCleaner.suspendedPackages(this).size();
+        if (pending <= 0) {
+            refreshCleanupUi();
+            return;
+        }
+        if (!ShizukuBridge.canRunShell()) {
+            showCard(getString(R.string.cleaner_unlock_need_title),
+                    getString(R.string.cleaner_unlock_need_body, pending,
+                            GameCleaner.adbUnlockHint()),
+                    getString(R.string.cleaner_unlock_all_now),
+                    this::onUnlockAllNowClick,
+                    getString(R.string.island_open_shizuku), this::openShizukuApp);
+            return;
+        }
+        unlockPendingNow();
+    }
+
+    private void onUnlockAllNowClick() {
+        if (!ShizukuBridge.canRunShell()) {
+            Toast.makeText(this, R.string.cleaner_shizuku_not_ready,
+                    Toast.LENGTH_SHORT).show();
+            refreshCleanupUi();
+            return;
+        }
+        unlockPendingNow();
+    }
+
+    private void unlockPendingNow() {
+        GameCleaner.unsuspendAllPending(this, (unlocked, remaining, ready) -> {
+            if (isFinishing()) return;
+            refreshCleanupUi();
+            if (unlocked > 0) {
+                Toast.makeText(this, getString(R.string.cleaner_unlock_done, unlocked),
+                        Toast.LENGTH_SHORT).show();
+            }
+            if (remaining > 0) {
+                Toast.makeText(this, getString(R.string.cleaner_unlock_partial, remaining),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    // ---------- Cleaner bottom sheets ----------
+
+    /** Shared bottom sheet chrome: transparent window, rounded card, slide in. */
+    private Dialog showBottomSheet(CharSequence title, View content) {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(round(CARD, 20, BORDER));
+        sheet.setPadding(dp(16), dp(12), dp(16), dp(14));
+        sheet.setElevation(dp(12));
+
+        View handle = new View(this);
+        handle.setBackground(round(BORDER, 3, 0));
+        LinearLayout.LayoutParams handleParams = new LinearLayout.LayoutParams(dp(36), dp(4));
+        handleParams.gravity = Gravity.CENTER_HORIZONTAL;
+        sheet.addView(handle, handleParams);
+
+        if (title != null && title.length() > 0) {
+            TextView titleView = label(title, 16, TEXT, true);
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(MATCH, WRAP);
+            titleParams.setMargins(0, dp(10), 0, dp(8));
+            sheet.addView(titleView, titleParams);
+        } else {
+            View spacer = new View(this);
+            sheet.addView(spacer, new LinearLayout.LayoutParams(MATCH, dp(8)));
+        }
+        sheet.addView(content, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        FrameLayout holder = new FrameLayout(this);
+        holder.setPadding(dp(6), dp(6), dp(6), Math.max(dp(6), insetBottom));
+        holder.addView(sheet, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
+        dialog.setContentView(holder);
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.55f);
+            window.setGravity(Gravity.BOTTOM);
+        }
+        dialog.show();
+        if (window != null) {
+            window.setLayout(MATCH, WRAP);
+            window.setGravity(Gravity.BOTTOM);
+        }
+        sheet.setTranslationY(dp(40));
+        sheet.setAlpha(0f);
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        return dialog;
+    }
+
+    private void showCleanModeSheet() {
+        final Dialog[] ref = new Dialog[1];
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        final boolean suspend = GameCleaner.MODE_SUSPEND.equals(GameCleaner.cleanMode(this));
+
+        content.addView(cleanModeOption(
+                getString(R.string.clean_mode_force_title),
+                getString(R.string.clean_mode_force_badge),
+                getString(R.string.clean_mode_force_desc),
+                !suspend, () -> {
+                    GameCleaner.setCleanMode(this, GameCleaner.MODE_FORCE);
+                    if (ref[0] != null) ref[0].dismiss();
+                    refreshCleanupUi();
+                }), lp(MATCH, WRAP, 0, 0, 0, 8));
+        content.addView(cleanModeOption(
+                getString(R.string.clean_mode_suspend_title),
+                getString(R.string.clean_mode_suspend_badge),
+                getString(R.string.clean_mode_suspend_desc),
+                suspend, () -> {
+                    GameCleaner.setCleanMode(this, GameCleaner.MODE_SUSPEND);
+                    if (ref[0] != null) ref[0].dismiss();
+                    refreshCleanupUi();
+                }), lp(MATCH, WRAP, 0, 0, 0, 2));
+
+        ref[0] = showBottomSheet(getString(R.string.clean_mode_sheet_title), content);
+    }
+
+    private View cleanModeOption(String title, String badge, String desc,
+                                 boolean selected, Runnable onPick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setBackground(round(selected ? NAV_ACTIVE : CARD, 12, selected ? 0 : BORDER));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> onPick.run());
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView titleView = label(title, 14, TEXT, true);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        top.addView(titleView, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        TextView badgeView = label(badge, 10.5f, selected ? PRIMARY_FG : MUTED, true);
+        badgeView.setSingleLine(true);
+        badgeView.setPadding(dp(7), dp(3), dp(7), dp(3));
+        badgeView.setBackground(round(selected ? PRIMARY : NAV_ACTIVE, 10, 0));
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        badgeParams.setMargins(dp(8), 0, 0, 0);
+        top.addView(badgeView, badgeParams);
+        if (selected) {
+            TextView check = label("✓", 13, PRIMARY, true);
+            LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+            checkParams.setMargins(dp(6), 0, 0, 0);
+            top.addView(check, checkParams);
+        }
+        row.addView(top, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        TextView descView = label(desc, 12, MUTED, false);
+        descView.setLineSpacing(dp(2), 1f);
+        row.addView(descView, lp(MATCH, WRAP, 0, 4, 0, 0));
+        return row;
+    }
+
+    private boolean isCompactCleanSheet() {
+        if (rootView != null && rootView.getWidth() > 0) {
+            float density = getResources().getDisplayMetrics().density;
+            return rootView.getWidth() / density < 360f;
+        }
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.widthPixels > 0 && (dm.widthPixels / dm.density) < 360f;
+    }
+
+    private void openCleanAppPicker() {
+        showCleanAppPicker();
+    }
+
+    /** Bottom sheet "Chọn app cần dọn" with search, chips and compact layout. */
+    private void showCleanAppPicker() {
+        final Dialog[] dialogRef = new Dialog[1];
+        final boolean compact = isCompactCleanSheet();
+        final Set<String> selected = new HashSet<>(GameCleaner.selectedPackages(this));
+        final List<GameCleaner.AppEntry> apps = GameCleaner.loadThirdPartyApps(this);
+        final int[] filterMode = {0}; // 0 = all, 1 = selected
+        final Map<String, View> rowViews = new HashMap<>();
+        final Map<String, View> rowDividers = new HashMap<>();
+        final Map<String, TextView> warningViews = new HashMap<>();
+        final Map<String, FrameLayout> boxes = new HashMap<>();
+        final Map<String, ImageView> checks = new HashMap<>();
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        // Header: title + Bỏ chọn / Lưu (N)
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label(getString(R.string.clean_picker_title), 16, TEXT, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        header.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        final TextView clearButton = label(getString(R.string.clean_picker_clear), 12.5f, MUTED, true);
+        clearButton.setPadding(dp(8), dp(7), dp(8), dp(7));
+        clearButton.setClickable(true);
+        clearButton.setFocusable(true);
+        clearButton.setBackground(round(NAV_ACTIVE, 10, 0));
+        header.addView(clearButton, new LinearLayout.LayoutParams(WRAP, WRAP));
+
+        final TextView saveButton = label(getString(R.string.clean_picker_save, selected.size()),
+                12.5f, PRIMARY_FG, true);
+        saveButton.setPadding(dp(10), dp(7), dp(10), dp(7));
+        saveButton.setClickable(true);
+        saveButton.setFocusable(true);
+        saveButton.setBackground(round(PRIMARY, 10, 0));
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        saveParams.setMargins(dp(6), 0, 0, 0);
+        header.addView(saveButton, saveParams);
+        content.addView(header, lp(MATCH, WRAP, 0, 0, 0, 10));
+
+        // Search field
+        final EditText search = new EditText(this);
+        search.setHint(getString(R.string.clean_picker_search));
+        search.setSingleLine(true);
+        search.setTextColor(TEXT);
+        search.setHintTextColor(FAINT);
+        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13));
+        search.setBackground(round(NAV_ACTIVE, 11, 0));
+        search.setPadding(dp(12), dp(9), dp(12), dp(9));
+        content.addView(search, lp(MATCH, WRAP, 0, 0, 0, 8));
+
+        // Filter chips
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView allChip = label(getString(R.string.clean_picker_all), 12, MUTED, true);
+        final TextView selectedChip = label(getString(R.string.clean_picker_selected, selected.size()),
+                12, MUTED, true);
+        setupPickerChip(allChip);
+        setupPickerChip(selectedChip);
+        chips.addView(allChip, new LinearLayout.LayoutParams(WRAP, WRAP));
+        LinearLayout.LayoutParams selChipParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        selChipParams.setMargins(dp(6), 0, 0, 0);
+        chips.addView(selectedChip, selChipParams);
+        content.addView(chips, lp(MATCH, WRAP, 0, 0, 0, 6));
+
+        // Flat list with inset dividers
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final TextView emptyView = label(getString(R.string.clean_picker_empty), 13, MUTED, false);
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setPadding(0, dp(20), 0, dp(20));
+        emptyView.setVisibility(View.GONE);
+
+        for (final GameCleaner.AppEntry entry : apps) {
+            final LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(9), dp(2), dp(9));
+            row.setClickable(true);
+            row.setFocusable(true);
+
+            ImageView icon = new ImageView(this);
+            if (entry.icon != null) icon.setImageDrawable(entry.icon);
+            else icon.setImageResource(R.drawable.ic_record);
+            row.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(34)));
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, WRAP, 1f);
+            textParams.setMargins(dp(12), 0, dp(8), 0);
+            row.addView(textCol, textParams);
+
+            TextView nameView = label(entry.label, 14, TEXT, false);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            textCol.addView(nameView, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+            final TextView warningView = label("", 11, AMBER, true);
+            warningView.setSingleLine(true);
+            warningView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            warningView.setVisibility(View.GONE);
+            textCol.addView(warningView, lp(MATCH, WRAP, 0, 2, 0, 0));
+            warningViews.put(entry.packageName, warningView);
+
+            if (!compact) {
+                TextView pkgView = label(entry.packageName, 11, FAINT, false);
+                pkgView.setSingleLine(true);
+                pkgView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                textCol.addView(pkgView, lp(MATCH, WRAP, 0, 1, 0, 0));
+            }
+
+            final FrameLayout box = new FrameLayout(this);
+            final ImageView check = new ImageView(this);
+            check.setImageResource(R.drawable.ic_check);
+            check.setColorFilter(Color.WHITE);
+            FrameLayout.LayoutParams checkParams = new FrameLayout.LayoutParams(dp(14), dp(14));
+            checkParams.gravity = Gravity.CENTER;
+            box.addView(check, checkParams);
+            row.addView(box, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            boxes.put(entry.packageName, box);
+            checks.put(entry.packageName, check);
+
+            row.setOnClickListener(v -> {
+                if (selected.contains(entry.packageName)) selected.remove(entry.packageName);
+                else selected.add(entry.packageName);
+                updatePickerRow(entry.packageName, selected.contains(entry.packageName),
+                        compact, boxes, checks, warningViews);
+                updatePickerHeader(saveButton, selectedChip, selected.size());
+                applyPickerFilter(filterMode[0], search.getText().toString(), selected,
+                        rowViews, rowDividers, warningViews);
+                updatePickerEmpty(emptyView, rowViews);
+            });
+            list.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+            rowViews.put(entry.packageName, row);
+
+            View divider = new View(this);
+            divider.setBackgroundColor(BORDER);
+            LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(MATCH, 1);
+            divParams.setMargins(dp(46), 0, 0, 0);
+            list.addView(divider, divParams);
+            rowDividers.put(entry.packageName, divider);
+        }
+
+        MaxHeightScrollView scroller = new MaxHeightScrollView(this,
+                Math.max(dp(160), dialogMaxHeight() - dp(230)));
+        scroller.setVerticalScrollBarEnabled(false);
+        scroller.addView(list, new ScrollView.LayoutParams(MATCH, WRAP));
+        content.addView(scroller, new LinearLayout.LayoutParams(MATCH, WRAP));
+        content.addView(emptyView, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        // Paint the initial selection state.
+        for (GameCleaner.AppEntry entry : apps) {
+            updatePickerRow(entry.packageName, selected.contains(entry.packageName),
+                    compact, boxes, checks, warningViews);
+        }
+        applyPickerFilter(0, "", selected, rowViews, rowDividers, warningViews);
+        updatePickerEmpty(emptyView, rowViews);
+        updatePickerChips(allChip, selectedChip, 0);
+        updatePickerHeader(saveButton, selectedChip, selected.size());
+
+        allChip.setOnClickListener(v -> {
+            filterMode[0] = 0;
+            updatePickerChips(allChip, selectedChip, filterMode[0]);
+            applyPickerFilter(filterMode[0], search.getText().toString(), selected,
+                    rowViews, rowDividers, warningViews);
+            updatePickerEmpty(emptyView, rowViews);
+        });
+        selectedChip.setOnClickListener(v -> {
+            filterMode[0] = 1;
+            updatePickerChips(allChip, selectedChip, filterMode[0]);
+            applyPickerFilter(filterMode[0], search.getText().toString(), selected,
+                    rowViews, rowDividers, warningViews);
+            updatePickerEmpty(emptyView, rowViews);
+        });
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                applyPickerFilter(filterMode[0], s == null ? "" : s.toString(), selected,
+                        rowViews, rowDividers, warningViews);
+                updatePickerEmpty(emptyView, rowViews);
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
+        clearButton.setOnClickListener(v -> {
+            selected.clear();
+            for (GameCleaner.AppEntry entry : apps) {
+                updatePickerRow(entry.packageName, false, compact, boxes, checks, warningViews);
+            }
+            updatePickerHeader(saveButton, selectedChip, 0);
+            applyPickerFilter(filterMode[0], search.getText().toString(), selected,
+                    rowViews, rowDividers, warningViews);
+            updatePickerEmpty(emptyView, rowViews);
+        });
+        saveButton.setOnClickListener(v -> {
+            GameCleaner.setSelectedPackages(this, selected);
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            refreshCleanupUi();
+        });
+
+        // The header inside content carries the title and the action buttons,
+        // so the sheet chrome adds only its handle and card around it.
+        dialogRef[0] = showBottomSheet(null, content);
+    }
+
+    private void setupPickerChip(TextView chip) {
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+    }
+
+    private void updatePickerChips(TextView allChip, TextView selectedChip, int mode) {
+        allChip.setTextColor(mode == 0 ? PRIMARY_FG : MUTED);
+        allChip.setBackground(round(mode == 0 ? PRIMARY : NAV_ACTIVE, 14, 0));
+        selectedChip.setTextColor(mode == 1 ? PRIMARY_FG : MUTED);
+        selectedChip.setBackground(round(mode == 1 ? PRIMARY : NAV_ACTIVE, 14, 0));
+    }
+
+    private void updatePickerHeader(TextView saveButton, TextView selectedChip, int count) {
+        saveButton.setText(getString(R.string.clean_picker_save, count));
+        selectedChip.setText(getString(R.string.clean_picker_selected, count));
+    }
+
+    private void updatePickerRow(String packageName, boolean checked, boolean compact,
+                                 Map<String, FrameLayout> boxes, Map<String, ImageView> checks,
+                                 Map<String, TextView> warningViews) {
+        FrameLayout box = boxes.get(packageName);
+        ImageView check = checks.get(packageName);
+        if (box != null && check != null) {
+            box.setBackground(round(checked ? PRIMARY : CARD, 6, checked ? 0 : BORDER));
+            check.setVisibility(checked ? View.VISIBLE : View.INVISIBLE);
+        }
+        TextView warning = warningViews.get(packageName);
+        if (warning != null) {
+            int warnRes = checked ? GameCleaner.warningFor(this, packageName) : 0;
+            if (warnRes != 0) {
+                warning.setText(warnRes);
+                warning.setVisibility(View.VISIBLE);
+            } else {
+                warning.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void applyPickerFilter(int mode, String query, Set<String> selected,
+                                   Map<String, View> rowViews, Map<String, View> rowDividers,
+                                   Map<String, TextView> warningViews) {
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.getDefault());
+        for (Map.Entry<String, View> item : rowViews.entrySet()) {
+            String pkg = item.getKey();
+            boolean pkgMatch = q.isEmpty()
+                    || pkg.toLowerCase(Locale.getDefault()).contains(q);
+            // Search also matches the visible app label (first text in the column).
+            boolean labelMatch = false;
+            View row = item.getValue();
+            if (row instanceof LinearLayout) {
+                View textCol = ((LinearLayout) row).getChildAt(1);
+                if (textCol instanceof LinearLayout && ((LinearLayout) textCol).getChildCount() > 0) {
+                    View first = ((LinearLayout) textCol).getChildAt(0);
+                    if (first instanceof TextView) {
+                        labelMatch = ((TextView) first).getText().toString()
+                                .toLowerCase(Locale.getDefault()).contains(q);
+                    }
+                }
+            }
+            boolean visible = (pkgMatch || labelMatch)
+                    && (mode == 0 || selected.contains(pkg));
+            item.getValue().setVisibility(visible ? View.VISIBLE : View.GONE);
+            View divider = rowDividers.get(pkg);
+            if (divider != null) {
+                divider.setVisibility(visible ? View.VISIBLE : View.GONE);
+            }
+        }
+    }
+
+    private void updatePickerEmpty(TextView emptyView, Map<String, View> rowViews) {
+        boolean any = false;
+        for (View row : rowViews.values()) {
+            if (row.getVisibility() == View.VISIBLE) {
+                any = true;
+                break;
+            }
+        }
+        emptyView.setVisibility(any ? View.GONE : View.VISIBLE);
     }
 
     /** Beta switch: force a true 16:9 / 9:16 frame at the picked resolution. */
@@ -7470,6 +8251,9 @@ public class MainActivity extends Activity {
             pendingDeleteFromSelection = false;
             pendingDeleteToast = null;
             if (resultCode == RESULT_OK) {
+                if (!pendingDeleteKeys.isEmpty()) {
+                    Highlights.deleteMany(this, new ArrayList<>(pendingDeleteKeys));
+                }
                 finishVideoDelete(fromSelection);
                 if (toast != null) {
                     Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
@@ -7477,6 +8261,7 @@ public class MainActivity extends Activity {
             } else {
                 loadRecordings();
             }
+            pendingDeleteKeys.clear();
             return;
         }
         if (requestCode == REQ_REGION_OVERLAY) {

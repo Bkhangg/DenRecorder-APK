@@ -26,6 +26,10 @@
     <!-- The display is held awake (dimmed) while a recording runs, so the
          screen sleeping does not cut the video short. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Optional "Do Not Disturb while recording" switch: lets the app use
+         NotificationManager when the user grants DND access; otherwise the
+         switch falls back to Shizuku. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Locking the screen rotation while a recording runs. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -37,6 +41,21 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- Android 11+ package visibility: list third-party launcher apps for the
+         background cleaner picker and resolve the home launcher for its safety
+         whitelist. No QUERY_ALL_PACKAGES is needed. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
 
     <application
         android:label="DenRecorder"

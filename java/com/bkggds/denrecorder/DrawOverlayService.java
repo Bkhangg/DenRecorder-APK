@@ -106,6 +106,7 @@ public class DrawOverlayService extends Service {
     private static final int MUTED = Color.parseColor("#A1A1AA");
     private static final int ACTIVE = Color.parseColor("#F43F5E");
     private static final int STOP_RED = Color.parseColor("#EF4444");
+    private static final int MARKER = Color.parseColor("#F59E0B");
     private static final int CHIP = Color.parseColor("#2E2F34");
 
     private static final int MATCH = LinearLayout.LayoutParams.MATCH_PARENT;
@@ -150,8 +151,15 @@ public class DrawOverlayService extends Service {
             @Override
             public void run() {
                 service.updatePauseButton();
+                service.updateMarkerButton();
             }
         });
+    }
+
+    /** The marker button follows Settings → "Nút gắn mốc" (default on). */
+    private static boolean markerButtonsEnabled(Context context) {
+        return context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("markerButton", true);
     }
 
     /** The colour picked in settings; the drawing tools use it for new shapes. */
@@ -216,6 +224,7 @@ public class DrawOverlayService extends Service {
     private View penBadge;
     private ImageView shapeButton;
     private ImageView pauseButton;
+    private ImageView markerButton;
     private ImageView overflowButton;
     private LinearLayout paletteToggle;
     private LinearLayout palettePanel;
@@ -502,6 +511,14 @@ public class DrawOverlayService extends Service {
         });
         toolbar.addView(pauseButton);
 
+        // Small outlined flag: pins a highlight marker without touching the
+        // recording; hidden from Settings when the user turns the button off.
+        markerButton = toolButton(R.drawable.ic_flag, R.string.action_marker, button,
+                v -> RecorderService.requestAddMarker(this));
+        markerButton.setColorFilter(MARKER);
+        markerButton.setVisibility(markerButtonsEnabled(this) ? View.VISIBLE : View.GONE);
+        toolbar.addView(markerButton);
+
         // The red square is the stop/save action.
         FrameLayout stopHolder = new FrameLayout(this);
         stopHolder.setClickable(true);
@@ -767,7 +784,15 @@ public class DrawOverlayService extends Service {
     }
 
     private int toolButtonDp() {
-        return Math.min(44, Math.max(38, TOOL_DP[sizeIndex(this)]));
+        int nominal = Math.min(44, Math.max(38, TOOL_DP[sizeIndex(this)]));
+        // The toolbar stays one row even with the extra flag button: on a
+        // narrow screen the buttons shrink a little instead of clipping.
+        int count = markerButtonsEnabled(this) ? 8 : 7;
+        int overhead = dp(8 + count * 2 + 18); // panel padding + margins + dividers
+        int width = getResources().getDisplayMetrics().widthPixels;
+        float density = getResources().getDisplayMetrics().density;
+        int fits = (int) Math.floor((width - overhead) / (density * count));
+        return Math.max(32, Math.min(nominal, fits));
     }
 
     private LinearLayout.LayoutParams buttonParams(int sizeDp) {
@@ -933,6 +958,16 @@ public class DrawOverlayService extends Service {
         pauseButton.setImageResource(paused ? R.drawable.ic_play : R.drawable.ic_pause);
         pauseButton.setContentDescription(getString(
                 paused ? R.string.action_resume : R.string.action_pause));
+    }
+
+    /** Shows or hides the flag button when the setting changes mid-recording. */
+    private void updateMarkerButton() {
+        if (markerButton == null) return;
+        int want = markerButtonsEnabled(this) ? View.VISIBLE : View.GONE;
+        if (markerButton.getVisibility() == want) return;
+        markerButton.setVisibility(want);
+        measurePanel();
+        if (panelOpen) movePanel();
     }
 
     /** The button size can be changed in settings and applies right away. */
@@ -1149,6 +1184,7 @@ public class DrawOverlayService extends Service {
         if (autoHide) handler.postDelayed(hidePanelTask, PANEL_IDLE_MS);
         showBubble();
         updatePauseButton();
+        updateMarkerButton();
         updateToolHighlight();
         updatePalette();
         measurePanel();
@@ -1330,6 +1366,7 @@ public class DrawOverlayService extends Service {
         penBadge = null;
         shapeButton = null;
         pauseButton = null;
+        markerButton = null;
         overflowButton = null;
         palettePanel = null;
         paletteToggle = null;

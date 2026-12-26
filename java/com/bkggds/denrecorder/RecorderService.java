@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.service.quicksettings.TileService;
@@ -45,6 +46,7 @@ public class RecorderService extends Service {
             "com.bkggds.denrecorder.extra.SKIP_COUNTDOWN";
     public static final String ACTION_PAUSE = "com.bkggds.denrecorder.action.PAUSE";
     public static final String ACTION_RESUME = "com.bkggds.denrecorder.action.RESUME";
+    public static final String ACTION_ADD_MARKER = "com.bkggds.denrecorder.action.ADD_MARKER";
 
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_DATA = "data";
@@ -56,23 +58,30 @@ public class RecorderService extends Service {
     /** Time spent paused, so the timer shows the length of the video. */
     public static volatile long pausedTotalMs;
     private static volatile long pausedAtMs;
+    /** Monotonic clock: unaffected by the wall clock changing mid-recording. */
+    public static volatile long recordingStartElapsedMs;
+    private static volatile long pausedTotalElapsedMs;
+    private static volatile long pausedAtElapsedMs;
     public static volatile Uri lastUri;
     public static volatile String lastError;
     public static volatile String lastSummary;
 
     /** Length of the recording so far, paused time left out. */
     public static long elapsedMs() {
-        if (!isRecording || startedAt <= 0) return 0;
-        long now = System.currentTimeMillis();
-        long paused = pausedTotalMs;
-        if (isPaused && pausedAtMs > 0) paused += now - pausedAtMs;
-        return Math.max(0, now - startedAt - paused);
+        if (!isRecording || recordingStartElapsedMs <= 0) return 0;
+        long now = SystemClock.elapsedRealtime();
+        long paused = pausedTotalElapsedMs;
+        if (isPaused && pausedAtElapsedMs > 0) paused += now - pausedAtElapsedMs;
+        return Math.max(0, now - recordingStartElapsedMs - paused);
     }
 
     private static void resetTimer() {
         startedAt = System.currentTimeMillis();
+        recordingStartElapsedMs = SystemClock.elapsedRealtime();
         pausedTotalMs = 0;
         pausedAtMs = 0;
+        pausedTotalElapsedMs = 0;
+        pausedAtElapsedMs = 0;
     }
 
     private static final String CHANNEL_ID = "recording";
@@ -101,6 +110,21 @@ public class RecorderService extends Service {
     /** The 3-2-1 overlay is counting down before capture starts. */
     private boolean countdownActive;
     private CountdownOverlay countdownOverlay;
+
+    /** Marker taps closer together than this are treated as one press. */
+    private static final long MARKER_DEBOUNCE_MS = 450L;
+    private long lastMarkerAtElapsed;
+    /** Short confirmation shown on the island after a marker is pinned. */
+    private volatile String markerConfirmTime;
+    private volatile long markerConfirmUntil;
+    private final Runnable markerConfirmDone = new Runnable() {
+        @Override
+        public void run() {
+            if (SystemClock.elapsedRealtime() < markerConfirmUntil) return;
+            markerConfirmTime = null;
+            updateNotification();
+        }
+    };
 
     /** True while a permission-approved start or recording is being handled. */
     public static boolean isBusy() {
@@ -228,6 +252,10 @@ public class RecorderService extends Service {
             resumeRecording();
             return START_NOT_STICKY;
         }
+        if (ACTION_ADD_MARKER.equals(action)) {
+            addMarker();
+            return START_NOT_STICKY;
+        }
         if (ACTION_START.equals(action)) {
             begin(intent);
         }
@@ -328,6 +356,8 @@ public class RecorderService extends Service {
         countdownActive = false;
         if (countdownOverlay != null) countdownOverlay.cancel();
         startPending = false;
+        Highlights.clearPending(this);
+        GameCleaner.onRecordingStopped(this);
         RotationLock.release(this);
         try { stopForeground(true); } catch (Exception ignored) { }
         stopSelf();
@@ -388,6 +418,8 @@ public class RecorderService extends Service {
                               final android.content.SharedPreferences prefs,
                               final String orientation, final boolean rotationLocked) {
         if (finishing) return;
+        // A brand new session never inherits an old failed recording's buffer.
+        Highlights.clearPending(this);
 
         if (data == null) {
             lastError = getString(R.string.status_capture_denied);
@@ -454,6 +486,10 @@ public class RecorderService extends Service {
         // put black frames in the video, and cut the recording short.
         keepScreenOn();
         resetTimer();
+        lastMarkerAtElapsed = 0;
+        markerConfirmTime = null;
+        markerConfirmUntil = 0;
+        handler.removeCallbacks(markerConfirmDone);
         isRecording = true;
         handler.post(ticker);
         boolean gameMode = prefs.getBoolean("perfMode", true);
@@ -520,6 +556,9 @@ public class RecorderService extends Service {
                     handler.post(() -> {
                         if (finishing || recorder != active) return;
                         startPending = false;
+                        // Real capture is now running: apply the optional
+                        // background-app cleanup and DND on a worker thread.
+                        GameCleaner.onRecordingStarted(RecorderService.this);
                         updateNotification();
                         refreshTile();
                         if (perfMode) {
@@ -584,9 +623,12 @@ public class RecorderService extends Service {
                     // The recording is closed (or failed): give the user their
                     // rotation back, whatever happened while closing it.
                     RotationLock.release(RecorderService.this);
+                    // Stop is the normal exit: restore suspended apps and DND.
+                    GameCleaner.onRecordingStopped(RecorderService.this);
                 }
 
                 Uri uri = active == null ? null : active.getOutputUri();
+                String outputName = active == null ? null : active.getOutputName();
                 lastUri = uri;
                 lastSummary = active == null ? null : active.describeSettings();
                 if (failReason != null) {
@@ -595,6 +637,13 @@ public class RecorderService extends Service {
                     lastError = "Nothing was recorded";
                 } else {
                     lastError = null;
+                }
+                // Keep the markers pinned during this recording with the file
+                // that was just saved; a failed or empty recording drops them.
+                if (uri != null && failReason == null && outputName != null) {
+                    Highlights.commitPending(RecorderService.this, outputName);
+                } else {
+                    Highlights.clearPending(RecorderService.this);
                 }
 
                 if (projection != null) {
@@ -838,6 +887,7 @@ public class RecorderService extends Service {
         if (!isRecording || recorder == null || isPaused) return;
         isPaused = true;
         pausedAtMs = System.currentTimeMillis();
+        pausedAtElapsedMs = SystemClock.elapsedRealtime();
         try {
             recorder.pause();
         } catch (Exception e) {
@@ -850,9 +900,14 @@ public class RecorderService extends Service {
 
     public void resumeRecording() {
         if (!isRecording || recorder == null || !isPaused) return;
+        long nowElapsed = SystemClock.elapsedRealtime();
         if (pausedAtMs > 0) {
             pausedTotalMs += System.currentTimeMillis() - pausedAtMs;
             pausedAtMs = 0;
+        }
+        if (pausedAtElapsedMs > 0) {
+            pausedTotalElapsedMs += Math.max(0, nowElapsed - pausedAtElapsedMs);
+            pausedAtElapsedMs = 0;
         }
         isPaused = false;
         try {
@@ -863,6 +918,71 @@ public class RecorderService extends Service {
         updateNotification();
         DrawOverlayService.refreshControls(this);
         buzz(new long[]{0, 25});
+    }
+
+    /** True when the marker button is allowed (default on). */
+    private boolean markerButtonsEnabled() {
+        return getSharedPreferences("settings", MODE_PRIVATE)
+                .getBoolean("markerButton", true);
+    }
+
+    /**
+     * Timestamp of the current frame in the saved video: monotonic time since
+     * the recording started, with every paused stretch subtracted, clamped to
+     * the length recorded so far. Works the same for island, notification and
+     * the floating toolbar because they all land here.
+     */
+    private long markerTimestampMs() {
+        long now = SystemClock.elapsedRealtime();
+        long paused = pausedTotalElapsedMs;
+        if (isPaused && pausedAtElapsedMs > 0) paused += now - pausedAtElapsedMs;
+        long raw = recordingStartElapsedMs <= 0 ? 0 : now - recordingStartElapsedMs - paused;
+        long max = elapsedMs();
+        if (raw < 0) return 0;
+        return Math.min(raw, max);
+    }
+
+    /** Single handler for every marker button (island, notification, overlay). */
+    private void addMarker() {
+        if (!isRecording || recorder == null || finishing || startPending) return;
+        if (!markerButtonsEnabled()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastMarkerAtElapsed > 0 && now - lastMarkerAtElapsed < MARKER_DEBOUNCE_MS) return;
+        lastMarkerAtElapsed = now;
+
+        String videoKey = recorder.getOutputName();
+        if (videoKey == null || videoKey.isEmpty()) return;
+        long timestamp = markerTimestampMs();
+        int next = Highlights.pendingCount(this, videoKey) + 1;
+        String label = getString(R.string.marker_default_label, next);
+        Highlights.addPendingMarker(this, videoKey, timestamp, label);
+
+        // Light haptic and a short confirmation on the island; recording goes on.
+        buzz(new long[]{0, 18});
+        String time = Highlights.formatTime(timestamp);
+        markerConfirmTime = time;
+        markerConfirmUntil = now + 1500L;
+        handler.removeCallbacks(markerConfirmDone);
+        handler.postDelayed(markerConfirmDone, 1600L);
+        updateNotification();
+        DrawOverlayService.refreshControls(this);
+    }
+
+    public static void requestAddMarker(android.content.Context context) {
+        final RecorderService service = instance;
+        if (service != null) {
+            service.handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    service.addMarker();
+                }
+            });
+            return;
+        }
+        try {
+            context.startService(new Intent(context, RecorderService.class)
+                    .setAction(ACTION_ADD_MARKER));
+        } catch (Exception ignored) { }
     }
 
     @Override
@@ -893,6 +1013,8 @@ public class RecorderService extends Service {
         DrawOverlayService.stop(this);
         // Safety net: never leave the screen locked after a killed service.
         RotationLock.release(this);
+        // Safety net: never leave apps suspended or DND on after a destroyed service.
+        GameCleaner.onRecordingStopped(this);
         if (instance == this) instance = null;
         super.onDestroy();
     }
@@ -994,6 +1116,9 @@ public class RecorderService extends Service {
                 .setAction(isPaused ? ACTION_RESUME : ACTION_PAUSE);
         PendingIntent holdIntent = PendingIntent.getService(this, 2, hold, pendingFlags());
 
+        Intent mark = new Intent(this, RecorderService.class).setAction(ACTION_ADD_MARKER);
+        PendingIntent markIntent = PendingIntent.getService(this, 3, mark, pendingFlags());
+
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
             builder = new Notification.Builder(this, CHANNEL_ID);
@@ -1039,6 +1164,21 @@ public class RecorderService extends Service {
                     getString(isPaused ? R.string.action_resume : R.string.action_pause),
                     holdIntent).build();
         }
+        // Flag first so the island shows the marker button beside pause/stop
+        // (Island.putActions copies the first three actions in this order).
+        if (markerButtonsEnabled()) {
+            Notification.Action markAction;
+            String markLabel = getString(R.string.action_marker);
+            if (Build.VERSION.SDK_INT >= 23) {
+                markAction = new Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_flag),
+                        markLabel, markIntent).build();
+            } else {
+                markAction = new Notification.Action.Builder(
+                        R.drawable.ic_flag, markLabel, markIntent).build();
+            }
+            builder.addAction(markAction);
+        }
         builder.addAction(holdAction);
         builder.addAction(stopAction);
         Notification notification = builder.build();
@@ -1050,9 +1190,12 @@ public class RecorderService extends Service {
             // HyperOS counts the island timer up from this moment on its own,
             // so paused time is simply left out of it.
             long timerFrom = System.currentTimeMillis() - elapsed;
-            Island.apply(this, notification,
-                    getString(isPaused ? R.string.island_paused : R.string.island_recording),
-                    time, timerFrom, isPaused);
+            String state = getString(isPaused ? R.string.island_paused : R.string.island_recording);
+            String confirm = markerConfirmTime;
+            if (confirm != null && SystemClock.elapsedRealtime() < markerConfirmUntil) {
+                state = getString(R.string.marker_added_island, confirm);
+            }
+            Island.apply(this, notification, state, time, timerFrom, isPaused);
         }
         return notification;
     }
