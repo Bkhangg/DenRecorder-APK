@@ -542,6 +542,7 @@
     <string name="clean_mode_suspend_badge">Reopens automatically</string>
     <string name="clean_mode_suspend_desc">The app icon is dimmed while recording and the app reopens when recording stops.</string>
     <string name="clean_picker_title">Choose apps to clean</string>
+    <string name="clean_picker_loading">Loading apps...</string>
     <string name="clean_picker_clear">Clear</string>
     <string name="clean_picker_save">Save (%1$d)</string>
     <string name="clean_picker_search">Search apps...</string>

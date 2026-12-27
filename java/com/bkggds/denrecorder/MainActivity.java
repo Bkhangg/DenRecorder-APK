@@ -59,6 +59,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -249,6 +250,15 @@ public class MainActivity extends Activity {
     private TextView cleanModeValueView;
     private TextView cleanAppsValueView;
     private LinearLayout cleanSubGroup;
+    /** Third-party app list for the cleaner picker, loaded in the background. */
+    private List<GameCleaner.AppEntry> cleanAppsCache;
+    private boolean cleanAppsLoading;
+    private final List<Runnable> cleanAppsWaiters = new ArrayList<>();
+    private final ExecutorService cleanAppsExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "clean-apps");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final List<CleanWarning> cleanWarnings = new ArrayList<>();
     private static final int AMBER = 0xFFF59E0B;
     private View recordingDot;
@@ -648,6 +658,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Installed apps may have changed while the app was away.
+        cleanAppsCache = null;
         handler.removeCallbacks(poll);
         handler.post(poll);
         updateBatteryValue();
@@ -746,7 +758,9 @@ public class MainActivity extends Activity {
         dismissQuickGesture();
         ShizukuBridge.removePermissionListener(shizukuPermissionListener);
         GameCleaner.setStateListener(null);
+        cleanAppsWaiters.clear();
         try { thumbPool.shutdownNow(); } catch (Exception ignored) { }
+        try { cleanAppsExecutor.shutdownNow(); } catch (Exception ignored) { }
         super.onDestroy();
     }
 
@@ -935,20 +949,20 @@ public class MainActivity extends Activity {
         contentArea.setBackgroundColor(BG);
         contentArea.setClipChildren(true);
 
-        homeScroll = new ScrollView(this);
+        homeScroll = new FriendlyScrollView(this);
         homeScroll.setFillViewport(true);
         homeScroll.setClipToPadding(false);
         homeScroll.setBackgroundColor(recordingsBackground());
         contentArea.addView(homeScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
 
-        settingsScroll = new ScrollView(this);
+        settingsScroll = new FriendlyScrollView(this);
         settingsScroll.setFillViewport(true);
         settingsScroll.setClipToPadding(false);
         settingsScroll.setBackgroundColor(recordingsBackground());
         contentArea.addView(settingsScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
         settingsScroll.setVisibility(View.GONE);
 
-        recordingsScroll = new ScrollView(this);
+        recordingsScroll = new FriendlyScrollView(this);
         recordingsScroll.setFillViewport(true);
         recordingsScroll.setClipToPadding(false);
         recordingsScroll.setBackgroundColor(recordingsBackground());
@@ -7402,13 +7416,14 @@ public class MainActivity extends Activity {
 
     // ---------- Cleaner bottom sheets ----------
 
-    /** Shared bottom sheet chrome: transparent window, rounded card, slide in. */
+    /** Shared bottom sheet chrome: transparent window, rounded card, slide in, drag down to close. */
     private Dialog showBottomSheet(CharSequence title, View content) {
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
+        final SwipeDismissSheet sheet = new SwipeDismissSheet(this, () -> {
+            if (dialog.isShowing()) dialog.dismiss();
+        });
         sheet.setBackground(round(CARD, 20, BORDER));
         sheet.setPadding(dp(16), dp(12), dp(16), dp(14));
         sheet.setElevation(dp(12));
@@ -7432,10 +7447,14 @@ public class MainActivity extends Activity {
         }
         sheet.addView(content, new LinearLayout.LayoutParams(MATCH, WRAP));
 
+        // Full-height transparent holder so the sheet has room to slide down
+        // when dragged; a tap above it on the dim area closes the sheet too.
         FrameLayout holder = new FrameLayout(this);
+        holder.setClipChildren(false);
         holder.setPadding(dp(6), dp(6), dp(6), Math.max(dp(6), insetBottom));
+        holder.setOnClickListener(v -> dismissSheetSmoothly(dialog, sheet));
         holder.addView(sheet, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
-        dialog.setContentView(holder);
+        dialog.setContentView(holder, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         Window window = dialog.getWindow();
         if (window != null) {
@@ -7446,7 +7465,7 @@ public class MainActivity extends Activity {
         }
         dialog.show();
         if (window != null) {
-            window.setLayout(MATCH, WRAP);
+            window.setLayout(MATCH, MATCH);
             window.setGravity(Gravity.BOTTOM);
         }
         sheet.setTranslationY(dp(40));
@@ -7454,6 +7473,17 @@ public class MainActivity extends Activity {
         sheet.animate().translationY(0f).alpha(1f).setDuration(200)
                 .setInterpolator(new DecelerateInterpolator()).start();
         return dialog;
+    }
+
+    private void dismissSheetSmoothly(Dialog dialog, View sheet) {
+        if (dialog == null || !dialog.isShowing()) return;
+        sheet.animate().cancel();
+        float target = sheet.getHeight() > 0 ? sheet.getHeight() + dp(48) : dp(480);
+        sheet.animate().translationY(target).setDuration(180)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .withEndAction(() -> {
+                    if (dialog.isShowing()) dialog.dismiss();
+                }).start();
     }
 
     private void showCleanModeSheet() {
@@ -7539,9 +7569,92 @@ public class MainActivity extends Activity {
     /** Bottom sheet "Chọn app cần dọn" with search, chips and compact layout. */
     private void showCleanAppPicker() {
         final Dialog[] dialogRef = new Dialog[1];
+        final FrameLayout host = new FrameLayout(this);
+        if (cleanAppsCache != null) {
+            host.addView(buildCleanAppPickerContent(dialogRef, cleanAppsCache),
+                    new FrameLayout.LayoutParams(MATCH, WRAP));
+        } else {
+            host.addView(buildCleanPickerLoading(),
+                    new FrameLayout.LayoutParams(MATCH, WRAP));
+        }
+        dialogRef[0] = showBottomSheet(null, host);
+        if (cleanAppsCache == null) {
+            withCleanApps(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (dialogRef[0] == null || !dialogRef[0].isShowing()) return;
+                host.removeAllViews();
+                host.addView(buildCleanAppPickerContent(dialogRef, cleanAppsCache),
+                        new FrameLayout.LayoutParams(MATCH, WRAP));
+            });
+        }
+    }
+
+    /** The sheet appears at once with a spinner while the app list loads. */
+    private View buildCleanPickerLoading() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView title = label(getString(R.string.clean_picker_title), 16, TEXT, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        box.addView(title, lp(MATCH, WRAP, 0, 0, 0, 0));
+
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER_HORIZONTAL);
+        center.setPadding(0, dp(34), 0, dp(32));
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        try {
+            spinner.setIndeterminateTintList(
+                    android.content.res.ColorStateList.valueOf(PRIMARY));
+        } catch (Throwable ignored) { }
+        center.addView(spinner, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        TextView text = label(getString(R.string.clean_picker_loading), 13, MUTED, false);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(WRAP, WRAP);
+        textParams.setMargins(0, dp(12), 0, 0);
+        center.addView(text, textParams);
+        box.addView(center, new LinearLayout.LayoutParams(MATCH, WRAP));
+        return box;
+    }
+
+    /** Reads the third-party app list off the UI thread and calls back on it. */
+    private void withCleanApps(final Runnable onReady) {
+        if (cleanAppsCache != null) {
+            onReady.run();
+            return;
+        }
+        cleanAppsWaiters.add(onReady);
+        if (cleanAppsLoading) return;
+        cleanAppsLoading = true;
+        cleanAppsExecutor.execute(() -> {
+            List<GameCleaner.AppEntry> loaded = null;
+            try {
+                loaded = GameCleaner.loadThirdPartyApps(MainActivity.this);
+            } catch (Throwable ignored) { }
+            final List<GameCleaner.AppEntry> ready = loaded == null
+                    ? new ArrayList<GameCleaner.AppEntry>() : loaded;
+            handler.post(() -> {
+                cleanAppsCache = ready;
+                cleanAppsLoading = false;
+                if (isFinishing() || isDestroyed()) {
+                    cleanAppsWaiters.clear();
+                    return;
+                }
+                List<Runnable> waiters = new ArrayList<>(cleanAppsWaiters);
+                cleanAppsWaiters.clear();
+                for (Runnable waiter : waiters) {
+                    try {
+                        waiter.run();
+                    } catch (Throwable ignored) { }
+                }
+            });
+        });
+    }
+
+    private View buildCleanAppPickerContent(final Dialog[] dialogRef,
+                                            final List<GameCleaner.AppEntry> apps) {
         final boolean compact = isCompactCleanSheet();
         final Set<String> selected = new HashSet<>(GameCleaner.selectedPackages(this));
-        final List<GameCleaner.AppEntry> apps = GameCleaner.loadThirdPartyApps(this);
         final int[] filterMode = {0}; // 0 = all, 1 = selected
         final Map<String, View> rowViews = new HashMap<>();
         final Map<String, View> rowDividers = new HashMap<>();
@@ -7606,7 +7719,7 @@ public class MainActivity extends Activity {
         content.addView(chips, lp(MATCH, WRAP, 0, 0, 0, 6));
 
         // Flat list with inset dividers
-        LinearLayout list = new LinearLayout(this);
+        final LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         final TextView emptyView = label(getString(R.string.clean_picker_empty), 13, MUTED, false);
         emptyView.setGravity(Gravity.CENTER);
@@ -7662,25 +7775,22 @@ public class MainActivity extends Activity {
             boxes.put(entry.packageName, box);
             checks.put(entry.packageName, check);
 
+            rowViews.put(entry.packageName, row);
+            View divider = new View(this);
+            divider.setBackgroundColor(BORDER);
+            rowDividers.put(entry.packageName, divider);
+
             row.setOnClickListener(v -> {
                 if (selected.contains(entry.packageName)) selected.remove(entry.packageName);
                 else selected.add(entry.packageName);
                 updatePickerRow(entry.packageName, selected.contains(entry.packageName),
                         compact, boxes, checks, warningViews);
                 updatePickerHeader(saveButton, selectedChip, selected.size());
+                reorderPickerList(list, apps, selected, rowViews, rowDividers);
                 applyPickerFilter(filterMode[0], search.getText().toString(), selected,
                         rowViews, rowDividers, warningViews);
                 updatePickerEmpty(emptyView, rowViews);
             });
-            list.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
-            rowViews.put(entry.packageName, row);
-
-            View divider = new View(this);
-            divider.setBackgroundColor(BORDER);
-            LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(MATCH, 1);
-            divParams.setMargins(dp(46), 0, 0, 0);
-            list.addView(divider, divParams);
-            rowDividers.put(entry.packageName, divider);
         }
 
         MaxHeightScrollView scroller = new MaxHeightScrollView(this,
@@ -7690,11 +7800,12 @@ public class MainActivity extends Activity {
         content.addView(scroller, new LinearLayout.LayoutParams(MATCH, WRAP));
         content.addView(emptyView, lp(MATCH, WRAP, 0, 0, 0, 0));
 
-        // Paint the initial selection state.
+        // Paint the initial state: selected apps first, then A-Z.
         for (GameCleaner.AppEntry entry : apps) {
             updatePickerRow(entry.packageName, selected.contains(entry.packageName),
                     compact, boxes, checks, warningViews);
         }
+        reorderPickerList(list, apps, selected, rowViews, rowDividers);
         applyPickerFilter(0, "", selected, rowViews, rowDividers, warningViews);
         updatePickerEmpty(emptyView, rowViews);
         updatePickerChips(allChip, selectedChip, 0);
@@ -7729,6 +7840,7 @@ public class MainActivity extends Activity {
                 updatePickerRow(entry.packageName, false, compact, boxes, checks, warningViews);
             }
             updatePickerHeader(saveButton, selectedChip, 0);
+            reorderPickerList(list, apps, selected, rowViews, rowDividers);
             applyPickerFilter(filterMode[0], search.getText().toString(), selected,
                     rowViews, rowDividers, warningViews);
             updatePickerEmpty(emptyView, rowViews);
@@ -7741,7 +7853,28 @@ public class MainActivity extends Activity {
 
         // The header inside content carries the title and the action buttons,
         // so the sheet chrome adds only its handle and card around it.
-        dialogRef[0] = showBottomSheet(null, content);
+        return content;
+    }
+
+    /** Moves selected apps above the unselected ones, keeping A-Z inside each group. */
+    private void reorderPickerList(LinearLayout list, List<GameCleaner.AppEntry> apps,
+                                   Set<String> selected, Map<String, View> rowViews,
+                                   Map<String, View> rowDividers) {
+        list.removeAllViews();
+        for (int pass = 0; pass < 2; pass++) {
+            boolean wantSelected = pass == 0;
+            for (GameCleaner.AppEntry entry : apps) {
+                if (selected.contains(entry.packageName) != wantSelected) continue;
+                View row = rowViews.get(entry.packageName);
+                if (row != null) list.addView(row, lp(MATCH, WRAP, 0, 0, 0, 0));
+                View divider = rowDividers.get(entry.packageName);
+                if (divider != null) {
+                    LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(MATCH, 1);
+                    divParams.setMargins(dp(46), 0, 0, 0);
+                    list.addView(divider, divParams);
+                }
+            }
+        }
     }
 
     private void setupPickerChip(TextView chip) {

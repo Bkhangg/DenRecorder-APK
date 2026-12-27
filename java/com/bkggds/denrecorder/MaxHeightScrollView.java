@@ -1,13 +1,12 @@
 package com.bkggds.denrecorder;
 
 import android.content.Context;
-import android.widget.ScrollView;
 
 /**
  * A ScrollView that never grows taller than a given height, so cards stay
  * readable and scrollable in landscape where the screen is short.
  */
-final class MaxHeightScrollView extends ScrollView {
+final class MaxHeightScrollView extends FriendlyScrollView {
 
     private final int maxHeight;
 

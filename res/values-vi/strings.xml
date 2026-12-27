@@ -542,6 +542,7 @@
     <string name="clean_mode_suspend_badge">Có tự mở lại</string>
     <string name="clean_mode_suspend_desc">App tạm mờ icon trong lúc quay và tự mở lại khi dừng quay.</string>
     <string name="clean_picker_title">Chọn app cần dọn</string>
+    <string name="clean_picker_loading">Đang tải ứng dụng...</string>
     <string name="clean_picker_clear">Bỏ chọn</string>
     <string name="clean_picker_save">Lưu (%1$d)</string>
     <string name="clean_picker_search">Tìm ứng dụng...</string>
