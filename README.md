@@ -28,6 +28,7 @@
     <td align="center"><a href="docs/screenshots/recordings.jpg"><img src="docs/screenshots/recordings.jpg" width="165" alt="Recordings screen" /></a></td>
     <td align="center"><a href="docs/screenshots/settings-light.jpg"><img src="docs/screenshots/settings-light.jpg" width="165" alt="Settings, General tab (light theme)" /></a></td>
     <td align="center"><a href="docs/screenshots/settings-capture.jpg"><img src="docs/screenshots/settings-capture.jpg" width="165" alt="Settings, Capture tab (light theme)" /></a></td>
+    <td align="center"><a href="docs/screenshots/settings-shizuku.jpg"><img src="docs/screenshots/settings-shizuku.jpg" width="165" alt="Settings, Shizuku tab (light theme)" /></a></td>
   </tr>
 </table>
 
